@@ -146,7 +146,9 @@ function buildConstellationNodes(
       }
 
       cy += regionShiftY;
-      cx = Math.max(11, Math.min(89, cx));
+      const minX = Math.max(10, wEst * 0.55 + 3);
+      const maxX = Math.min(90, 97 - wEst * 0.55);
+      cx = Math.max(minX, Math.min(maxX, cx));
       cy = Math.max(16, Math.min(76, cy));
 
       let minClearance = 999;
@@ -290,7 +292,15 @@ export function PlayerView() {
       }, 2000);
     };
     scheduleHide();
-    const onMove = () => scheduleHide();
+    const onMove = (e: MouseEvent) => {
+      const overChrome = e.clientY < 68 || e.clientY > window.innerHeight - 96;
+      if (overChrome) {
+        setChromeVisible(true);
+        if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      } else {
+        scheduleHide();
+      }
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
       if (e.key === "Escape" && isFullscreen) {
@@ -531,7 +541,7 @@ export function PlayerView() {
         onChange={handleImportLrc}
       />
 
-      <div className={`player-drag-bar ${!chromeVisible && expanded ? "is-hidden" : ""}`} data-tauri-drag-region>
+      <div className={`player-drag-bar ${!chromeVisible && expanded ? "is-hidden" : ""}`}>
         <span className="drag-hint" data-tauri-drag-region>
           {expanded ? `${media.title || "Bezel"} — ${media.artist || ""}` : "Bezel"}
         </span>
@@ -867,7 +877,6 @@ export function PlayerView() {
                       y1={prev.y}
                       x2={node.x}
                       y2={node.y}
-                      pathLength={1}
                       vectorEffect="non-scaling-stroke"
                       className="lingering"
                     />
@@ -888,7 +897,6 @@ export function PlayerView() {
                       y1={prev.y}
                       x2={node.x}
                       y2={node.y}
-                      pathLength={1}
                       vectorEffect="non-scaling-stroke"
                       filter={lit ? "url(#line-glow)" : undefined}
                       className={lit ? "lit" : ""}

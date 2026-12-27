@@ -71,12 +71,12 @@ export function StyledCoverCanvas({
       const off = document.createElement("canvas");
       const grid =
         styleMode === "halftone"
-          ? 38
+          ? 48
           : styleMode === "matrix"
-          ? 40
+          ? 50
           : styleMode === "crossweave"
-          ? 32
-          : 44;
+          ? 40
+          : 64;
       off.width = grid;
       off.height = grid;
       const octx = off.getContext("2d");

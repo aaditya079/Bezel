@@ -165,7 +165,14 @@ pub fn reassert_topmost_windows(app: &AppHandle) {
     }
     if let Some(player) = app.get_webview_window("player") {
         if player.is_visible().unwrap_or(false) {
-            let _ = player.set_always_on_top(true);
+            let is_expanded = player.is_fullscreen().unwrap_or(false)
+                || player
+                    .inner_size()
+                    .ok()
+                    .zip(player.scale_factor().ok())
+                    .map(|(s, sf)| (s.width as f64 / sf) > 500.0)
+                    .unwrap_or(false);
+            let _ = player.set_always_on_top(!is_expanded);
         }
     }
 }
@@ -241,7 +248,14 @@ pub fn sync_overlay_windows(app: &AppHandle, settings: &AppSettings) {
     // Keep player above overlay-* when both are always-on-top
     if let Some(player) = app.get_webview_window("player") {
         if player.is_visible().unwrap_or(false) {
-            let _ = player.set_always_on_top(true);
+            let is_expanded = player.is_fullscreen().unwrap_or(false)
+                || player
+                    .inner_size()
+                    .ok()
+                    .zip(player.scale_factor().ok())
+                    .map(|(s, sf)| (s.width as f64 / sf) > 500.0)
+                    .unwrap_or(false);
+            let _ = player.set_always_on_top(!is_expanded);
         }
     }
 }
@@ -253,16 +267,23 @@ pub fn toggle_player_window(app: &AppHandle) {
     };
 
     if let Some(win) = app.get_webview_window("player") {
+        let is_expanded = win.is_fullscreen().unwrap_or(false)
+            || win
+                .inner_size()
+                .ok()
+                .zip(win.scale_factor().ok())
+                .map(|(s, sf)| (s.width as f64 / sf) > 500.0)
+                .unwrap_or(false);
         if win.is_minimized().unwrap_or(false) {
             let _ = win.unminimize();
             let _ = win.show();
-            let _ = win.set_always_on_top(true);
+            let _ = win.set_always_on_top(!is_expanded);
             let _ = win.set_focus();
         } else if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
         } else {
             let _ = win.show();
-            let _ = win.set_always_on_top(true);
+            let _ = win.set_always_on_top(!is_expanded);
             let _ = win.set_focus();
         }
         refresh_audio_capture_flag(app, &settings);
@@ -311,6 +332,7 @@ pub fn set_player_expanded(app: &AppHandle, expanded: bool) {
         if !expanded {
             let _ = win.set_fullscreen(false);
         }
+        let _ = win.set_always_on_top(!expanded);
         let (w, h) = if expanded { (720.0, 440.0) } else { (390.0, 152.0) };
         let _ = win.set_size(tauri::LogicalSize::new(w, h));
     }
