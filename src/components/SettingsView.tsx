@@ -14,6 +14,14 @@ import {
   MonitorInfo,
   PlaybackTick,
 } from "../types";
+import {
+  IconClose,
+  IconNext,
+  IconPause,
+  IconPlay,
+  IconPlus,
+  IconPrev,
+} from "./Icons";
 
 type SettingsTab = "light" | "displays" | "system";
 
@@ -29,7 +37,10 @@ export function SettingsView() {
   const [loaded, setLoaded] = useState(false);
   const [ipcError, setIpcError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("light");
+  const [confirmReset, setConfirmReset] = useState(false);
   const commitTimerRef = useRef<number | null>(null);
+  const lastValidPrimaryRef = useRef(DEFAULT_SETTINGS.primaryColor);
+  const lastValidSecondaryRef = useRef(DEFAULT_SETTINGS.secondaryColor);
 
   const refreshMonitors = () => {
     invoke<MonitorInfo[]>("get_monitors")
@@ -41,6 +52,8 @@ export function SettingsView() {
     invoke<AppSettings>("get_settings")
       .then((s) => {
         setSettings(s);
+        if (isValidHex(s.primaryColor)) lastValidPrimaryRef.current = s.primaryColor;
+        if (isValidHex(s.secondaryColor)) lastValidSecondaryRef.current = s.secondaryColor;
         setLoaded(true);
       })
       .catch((e) => {
@@ -59,6 +72,12 @@ export function SettingsView() {
 
     listen<AppSettings>("settings-updated", (event) => {
       setSettings(event.payload);
+      if (isValidHex(event.payload.primaryColor)) {
+        lastValidPrimaryRef.current = event.payload.primaryColor;
+      }
+      if (isValidHex(event.payload.secondaryColor)) {
+        lastValidSecondaryRef.current = event.payload.secondaryColor;
+      }
     }).then((fn) => {
       unlistenSettings = fn;
     });
@@ -92,6 +111,8 @@ export function SettingsView() {
 
   const commit = (next: AppSettings, debounce = false) => {
     setSettings(next);
+    if (isValidHex(next.primaryColor)) lastValidPrimaryRef.current = next.primaryColor;
+    if (isValidHex(next.secondaryColor)) lastValidSecondaryRef.current = next.secondaryColor;
     if (commitTimerRef.current) {
       window.clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
@@ -159,6 +180,9 @@ export function SettingsView() {
     invoke<AppSettings>("reset_settings")
       .then((defaults) => {
         setSettings(defaults);
+        lastValidPrimaryRef.current = defaults.primaryColor;
+        lastValidSecondaryRef.current = defaults.secondaryColor;
+        setConfirmReset(false);
         refreshMonitors();
       })
       .catch((e) => setIpcError(String(e)));
@@ -169,7 +193,13 @@ export function SettingsView() {
   };
 
   if (!loaded) {
-    return <div className="settings-shell" />;
+    return (
+      <div className="settings-shell">
+        <div className="settings-loading" role="status" aria-live="polite">
+          Loading Bezel…
+        </div>
+      </div>
+    );
   }
 
   const activePrimary =
@@ -184,6 +214,8 @@ export function SettingsView() {
   const colorsLockedByAlbum = settings.autoAlbumColors && media.hasSession;
   const edges = settings.edges ?? { top: true, right: true, bottom: true, left: true };
   const allPresets = [...COLOR_PRESETS, ...(settings.customPresets ?? [])];
+  const primaryHexInvalid = !isValidHex(settings.primaryColor);
+  const secondaryHexInvalid = !isValidHex(settings.secondaryColor);
 
   return (
     <div
@@ -212,6 +244,7 @@ export function SettingsView() {
         <label className="switch" title={settings.enabled ? "Disable glow" : "Enable glow"}>
           <input
             type="checkbox"
+            aria-label="Enable ambient glow"
             checked={settings.enabled}
             onChange={(e) => patch("enabled", e.target.checked)}
           />
@@ -220,8 +253,16 @@ export function SettingsView() {
       </header>
 
       {ipcError && (
-        <div className="error-toast" onClick={() => setIpcError(null)}>
-          {ipcError}
+        <div className="error-toast" role="alert">
+          <span className="error-toast-msg">{ipcError}</span>
+          <button
+            type="button"
+            className="error-toast-close"
+            onClick={() => setIpcError(null)}
+            aria-label="Dismiss error"
+          >
+            <IconClose size={12} />
+          </button>
         </div>
       )}
 
@@ -248,27 +289,30 @@ export function SettingsView() {
             <button
               type="button"
               title="Previous"
+              aria-label="Previous track"
               disabled={!media.hasSession}
               onClick={() => sendMediaAction("previous")}
             >
-              ⏮
+              <IconPrev size={13} />
             </button>
             <button
               type="button"
               className="play-btn"
               title={media.isPlaying ? "Pause" : "Play"}
+              aria-label={media.isPlaying ? "Pause" : "Play"}
               disabled={!media.hasSession}
               onClick={() => sendMediaAction("play_pause")}
             >
-              {media.isPlaying ? "⏸" : "▶"}
+              {media.isPlaying ? <IconPause size={13} /> : <IconPlay size={13} />}
             </button>
             <button
               type="button"
               title="Next"
+              aria-label="Next track"
               disabled={!media.hasSession}
               onClick={() => sendMediaAction("next")}
             >
-              ⏭
+              <IconNext size={13} />
             </button>
           </div>
 
@@ -285,6 +329,7 @@ export function SettingsView() {
             <span className="switch switch-sm">
               <input
                 type="checkbox"
+                aria-label="Auto sync colors from album art"
                 checked={settings.autoAlbumColors}
                 onChange={(e) => patch("autoAlbumColors", e.target.checked)}
               />
@@ -294,7 +339,7 @@ export function SettingsView() {
         </div>
       </div>
 
-      <nav className="tab-bar" aria-label="Settings sections">
+      <nav className="tab-bar" role="tablist" aria-label="Settings sections">
         {(
           [
             { id: "light", label: "Light" },
@@ -305,8 +350,13 @@ export function SettingsView() {
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={activeTab === t.id}
             className={`tab-btn ${activeTab === t.id ? "active" : ""}`}
-            onClick={() => setActiveTab(t.id)}
+            onClick={() => {
+              setActiveTab(t.id);
+              setConfirmReset(false);
+            }}
           >
             {t.label}
           </button>
@@ -367,7 +417,7 @@ export function SettingsView() {
                         type="button"
                         className={`swatch-circle ${isSelected ? "active" : ""}`}
                         title={preset.name}
-                        aria-label={preset.name}
+                        aria-label={`Apply preset ${preset.name}`}
                         style={{
                           background:
                             preset.gradientType === "twoColor"
@@ -389,9 +439,10 @@ export function SettingsView() {
                           type="button"
                           className="swatch-del"
                           title={`Delete ${preset.name}`}
+                          aria-label={`Delete preset ${preset.name}`}
                           onClick={() => handleDeletePreset(preset.id)}
                         >
-                          ×
+                          <IconClose size={10} />
                         </button>
                       )}
                     </div>
@@ -404,7 +455,7 @@ export function SettingsView() {
                   aria-label="Save current colors as preset"
                   onClick={handleSavePreset}
                 >
-                  +
+                  <IconPlus size={13} />
                 </button>
               </div>
             </section>
@@ -437,16 +488,19 @@ export function SettingsView() {
 
                 <div className="grouped-row">
                   <span className="row-label">Primary</span>
-                  <div className="hex-field">
+                  <div className={`hex-field ${primaryHexInvalid ? "is-invalid" : ""}`}>
                     <input
                       type="color"
-                      value={settings.primaryColor}
+                      aria-label="Primary color picker"
+                      value={isValidHex(settings.primaryColor) ? settings.primaryColor : lastValidPrimaryRef.current}
                       onChange={(e) =>
                         commit({ ...settings, autoAlbumColors: false, primaryColor: e.target.value })
                       }
                     />
                     <input
                       type="text"
+                      aria-label="Primary color hex"
+                      aria-invalid={primaryHexInvalid}
                       className="hex-code-input"
                       value={settings.primaryColor.toUpperCase()}
                       onChange={(e) => {
@@ -457,6 +511,11 @@ export function SettingsView() {
                           setSettings((s) => ({ ...s, primaryColor: v }));
                         }
                       }}
+                      onBlur={() => {
+                        if (!isValidHex(settings.primaryColor)) {
+                          setSettings((s) => ({ ...s, primaryColor: lastValidPrimaryRef.current }));
+                        }
+                      }}
                     />
                   </div>
                 </div>
@@ -464,10 +523,11 @@ export function SettingsView() {
                 {settings.gradientType === "twoColor" && (
                   <div className="grouped-row">
                     <span className="row-label">Secondary</span>
-                    <div className="hex-field">
+                    <div className={`hex-field ${secondaryHexInvalid ? "is-invalid" : ""}`}>
                       <input
                         type="color"
-                        value={settings.secondaryColor}
+                        aria-label="Secondary color picker"
+                        value={isValidHex(settings.secondaryColor) ? settings.secondaryColor : lastValidSecondaryRef.current}
                         onChange={(e) =>
                           commit({
                             ...settings,
@@ -478,6 +538,8 @@ export function SettingsView() {
                       />
                       <input
                         type="text"
+                        aria-label="Secondary color hex"
+                        aria-invalid={secondaryHexInvalid}
                         className="hex-code-input"
                         value={settings.secondaryColor.toUpperCase()}
                         onChange={(e) => {
@@ -486,6 +548,14 @@ export function SettingsView() {
                             commit({ ...settings, autoAlbumColors: false, secondaryColor: v });
                           } else {
                             setSettings((s) => ({ ...s, secondaryColor: v }));
+                          }
+                        }}
+                        onBlur={() => {
+                          if (!isValidHex(settings.secondaryColor)) {
+                            setSettings((s) => ({
+                              ...s,
+                              secondaryColor: lastValidSecondaryRef.current,
+                            }));
                           }
                         }}
                       />
@@ -576,6 +646,7 @@ export function SettingsView() {
                         <label className="switch">
                           <input
                             type="checkbox"
+                            aria-label={`Enable glow on ${mon.name}`}
                             checked={mon.enabled}
                             onChange={(e) => handleMonitorToggle(mon.id, e.target.checked)}
                           />
@@ -587,6 +658,7 @@ export function SettingsView() {
                           <span className="row-sub">Brightness</span>
                           <input
                             type="range"
+                            aria-label={`${mon.name} brightness`}
                             min={0.3}
                             max={1.5}
                             step={0.05}
@@ -614,6 +686,7 @@ export function SettingsView() {
                       <button
                         key={edge}
                         type="button"
+                        aria-pressed={edges[edge]}
                         className={edges[edge] ? "active" : ""}
                         onClick={() => toggleEdge(edge)}
                       >
@@ -631,6 +704,7 @@ export function SettingsView() {
                   <label className="switch">
                     <input
                       type="checkbox"
+                      aria-label="Taskbar-aware bottom edge"
                       checked={settings.taskbarInset}
                       onChange={(e) => patch("taskbarInset", e.target.checked)}
                     />
@@ -657,6 +731,7 @@ export function SettingsView() {
                   <label className="switch">
                     <input
                       type="checkbox"
+                      aria-label="Pause in fullscreen"
                       checked={settings.pauseOnFullscreen}
                       onChange={(e) => patch("pauseOnFullscreen", e.target.checked)}
                     />
@@ -672,6 +747,7 @@ export function SettingsView() {
                   <label className="switch">
                     <input
                       type="checkbox"
+                      aria-label="Keep screen awake"
                       checked={settings.keepScreenAwake}
                       onChange={(e) => patch("keepScreenAwake", e.target.checked)}
                     />
@@ -687,6 +763,7 @@ export function SettingsView() {
                   <label className="switch">
                     <input
                       type="checkbox"
+                      aria-label="Launch at startup"
                       checked={launchAtStartup}
                       onChange={(e) => {
                         const next = e.target.checked;
@@ -728,9 +805,28 @@ export function SettingsView() {
                     <span className="row-label">Reset defaults</span>
                     <span className="row-sub">Restore all Bezel settings to factory values</span>
                   </div>
-                  <button type="button" className="danger-btn" onClick={handleReset}>
-                    Reset
-                  </button>
+                  {confirmReset ? (
+                    <div className="confirm-actions">
+                      <button
+                        type="button"
+                        className="subtle-btn"
+                        onClick={() => setConfirmReset(false)}
+                      >
+                        Cancel
+                      </button>
+                      <button type="button" className="danger-btn" onClick={handleReset}>
+                        Confirm
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="danger-btn"
+                      onClick={() => setConfirmReset(true)}
+                    >
+                      Reset
+                    </button>
+                  )}
                 </div>
               </div>
             </section>

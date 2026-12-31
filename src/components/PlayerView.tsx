@@ -14,6 +14,20 @@ import {
   PlaybackTick,
 } from "../types";
 import { StyledCoverCanvas } from "./StyledCoverCanvas";
+import {
+  IconArt,
+  IconClose,
+  IconFullscreen,
+  IconMinimize,
+  IconMinus,
+  IconMore,
+  IconNext,
+  IconPause,
+  IconPlay,
+  IconPlus,
+  IconPrev,
+  IconSparkles,
+} from "./Icons";
 
 const COVER_STYLES: { id: CoverStyle; label: string }[] = [
   { id: "original", label: "Original" },
@@ -68,6 +82,25 @@ const BG_STARS: BgStar[] = Array.from({ length: 28 }, (_, i) => {
   };
 });
 
+interface DustMote {
+  x: number;
+  y: number;
+  size: number;
+  delay: number;
+  duration: number;
+}
+
+const DUST_MOTES: DustMote[] = Array.from({ length: 14 }, (_, i) => {
+  const rng = mulberry32(4099 + i * 131);
+  return {
+    x: 6 + rng() * 88,
+    y: 8 + rng() * 84,
+    size: 2 + rng() * 2.5,
+    delay: rng() * 6,
+    duration: 9 + rng() * 8,
+  };
+});
+
 interface StarNode {
   word: string;
   x: number;
@@ -87,8 +120,8 @@ function buildConstellationNodes(
 
   const rng = mulberry32(lineSeed + line.timeMs);
   const pattern = Math.floor(rng() * 4);
-  const baseAngle = rng() * Math.PI * 2;
-  const flipX = rng() > 0.5 ? 1 : -1;
+  const dirY = rng() > 0.5 ? 1 : -1;
+  const phase = rng() * Math.PI * 2;
   const twoRows = n > 7;
   const placed: StarNode[] = [];
 
@@ -100,80 +133,63 @@ function buildConstellationNodes(
 
     let size = 1.05;
     if (isFunc) {
-      size = 0.68;
+      size = 0.65;
     } else if (word.length >= 6 || hasPunct || i === n - 1) {
-      size = 1.42 + rng() * 0.34;
+      size = 1.5 + rng() * 0.35;
     } else {
       size = 1.0 + rng() * 0.22;
     }
     if (twoRows) size *= 0.86;
 
     const wEst = Math.max(6, word.length * 1.45 * size + 4);
-    let bestX = 50;
-    let bestY = 50;
-    let bestScore = -1;
+    const minX = Math.max(10, wEst * 0.55 + 3);
+    const maxX = Math.min(90, 97 - wEst * 0.55);
 
-    for (let attempt = 0; attempt < 36; attempt++) {
-      let cx = 50;
-      let cy = 50;
+    let cx = 50;
+    let cy = 48;
 
-      if (twoRows) {
-        const half = Math.ceil(n / 2);
-        const row = i < half ? 0 : 1;
-        const rowIdx = row === 0 ? i : i - half;
-        const rowLen = row === 0 ? half : n - half;
-        const t = rowLen <= 1 ? 0.5 : rowIdx / (rowLen - 1);
-        cx = (flipX > 0 ? 15 + t * 70 : 85 - t * 70) + (rng() - 0.5) * 9;
-        cy = (row === 0 ? 31 : 61) + (rng() - 0.5) * 14;
-      } else if (pattern === 0) {
-        cx = 14 + rng() * 72;
-        cy = 20 + rng() * 54;
+    if (twoRows) {
+      const half = Math.ceil(n / 2);
+      const row = i < half ? 0 : 1;
+      const rowIdx = row === 0 ? i : i - half;
+      const rowLen = row === 0 ? half : n - half;
+      const t = rowLen <= 1 ? 0.5 : rowIdx / (rowLen - 1);
+      cx = 14 + t * 72 + (rng() - 0.5) * 3;
+      const prevSameRow = rowIdx > 0 ? placed[placed.length - 1] : null;
+      if (prevSameRow) {
+        cx = Math.max(cx, prevSameRow.x + (prevSameRow.wEst + wEst) * 0.42);
+      }
+      const wave = Math.sin(t * Math.PI * 1.6 + phase) * 6 * dirY;
+      cy = (row === 0 ? 31 : 60) + wave + (rng() - 0.5) * 4;
+    } else {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      cx = 14 + t * 72 + (rng() - 0.5) * 4;
+      const prev = placed.length > 0 ? placed[placed.length - 1] : null;
+      if (prev) {
+        cx = Math.max(cx, prev.x + Math.max(7, (prev.wEst + wEst) * 0.42));
+      }
+
+      if (pattern === 0) {
+        // Gentle sine wave
+        cy = 48 + Math.sin(t * Math.PI * 1.8 + phase) * 16 * dirY;
       } else if (pattern === 1) {
-        const t = i / Math.max(1, n - 1);
-        const ang = baseAngle + t * Math.PI * 2.0 * flipX;
-        const rad = 11 + t * 27 + (rng() - 0.5) * 7;
-        cx = 50 + Math.cos(ang) * rad * 1.15;
-        cy = 48 + Math.sin(ang) * rad * 0.82;
+        // Parabolic arc
+        const arc = 4 * t * (1 - t);
+        cy = 48 + (arc - 0.5) * 28 * dirY;
       } else if (pattern === 2) {
-        const t = n === 1 ? 0.5 : i / (n - 1);
-        const startX = flipX > 0 ? 16 : 84;
-        const endX = flipX > 0 ? 84 : 16;
-        cx = startX + (endX - startX) * t + (rng() - 0.5) * 15;
-        cy = 22 + (1 - t) * 48 + (rng() - 0.5) * 18;
+        // Diagonal climb/descent
+        cy = 48 + (t - 0.5) * 30 * dirY + (rng() - 0.5) * 5;
       } else {
-        cx = 16 + rng() * 68;
-        cy = 20 + rng() * 54;
-      }
-
-      cy += regionShiftY;
-      const minX = Math.max(10, wEst * 0.55 + 3);
-      const maxX = Math.min(90, 97 - wEst * 0.55);
-      cx = Math.max(minX, Math.min(maxX, cx));
-      cy = Math.max(16, Math.min(76, cy));
-
-      let minClearance = 999;
-      for (const p of placed) {
-        const reqX = (wEst + p.wEst) * 0.52;
-        const reqY = 12 * Math.max(size, p.size);
-        const dx = Math.abs(cx - p.x) / reqX;
-        const dy = Math.abs(cy - p.y) / reqY;
-        const sep = Math.max(dx, dy);
-        if (sep < minClearance) minClearance = sep;
-      }
-
-      if (minClearance >= 1.12) {
-        bestX = cx;
-        bestY = cy;
-        break;
-      }
-      if (minClearance > bestScore) {
-        bestScore = minClearance;
-        bestX = cx;
-        bestY = cy;
+        // S-curve
+        cy = 48 + Math.sin((t - 0.5) * Math.PI * 2) * 16 * dirY;
       }
     }
 
-    placed.push({ word, x: bestX, y: bestY, size, wEst });
+    cy += regionShiftY;
+    cx = Math.max(minX, Math.min(maxX, cx));
+    cy = Math.max(18, Math.min(76, cy));
+
+    placed.push({ word, x: cx, y: cy, size, wEst });
   }
 
   return placed;
@@ -205,6 +221,8 @@ export function PlayerView() {
   const classicListRef = useRef<HTMLDivElement | null>(null);
   const lrcInputRef = useRef<HTMLInputElement | null>(null);
   const posRef = useRef(0);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     invoke<MediaInfo>("get_media_info").then(setMedia).catch((e) => setIpcError(String(e)));
@@ -277,6 +295,30 @@ export function PlayerView() {
     }, intervalMs);
     return () => window.clearInterval(id);
   }, [media.isPlaying, expanded, tab]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        menuBtnRef.current &&
+        !menuBtnRef.current.contains(target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDocDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      window.removeEventListener("mousedown", onDocDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!expanded || menuOpen) {
@@ -434,7 +476,7 @@ export function PlayerView() {
     if (lyrics.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < lyrics.length; i++) {
-      if (lyrics[i].timeMs <= lyricClockMs + 120) {
+      if (lyrics[i].timeMs <= lyricClockMs) {
         idx = i;
       } else {
         break;
@@ -450,7 +492,6 @@ export function PlayerView() {
   }, [activeIdx, lyricMode]);
 
   const rawActiveLine = activeIdx >= 0 ? lyrics[activeIdx] : null;
-  const prevRawLine = activeIdx > 0 ? lyrics[activeIdx - 1] : null;
   const nextLine = activeIdx >= 0 && activeIdx + 1 < lyrics.length ? lyrics[activeIdx + 1] : null;
 
   const activeLine = useMemo(() => {
@@ -469,30 +510,78 @@ export function PlayerView() {
     return rawActiveLine;
   }, [rawActiveLine, nextLine, lyricClockMs]);
 
-  const prevLingeringLine = useMemo(() => {
-    if (!prevRawLine || !prevRawLine.text.trim()) return null;
-    if (lyricClockMs - prevRawLine.timeMs > 8500) return null;
-    return prevRawLine;
-  }, [prevRawLine, lyricClockMs]);
+  const lingeringLayers = useMemo(() => {
+    const layers: { lineIdx: number; nodes: StarNode[]; opacity: number }[] = [];
+    if (activeIdx <= 0) return layers;
+    const offsets = [-1, -2, -3];
+    const opacities = [0.22, 0.1, 0.05];
+    for (let k = 0; k < offsets.length; k++) {
+      const idx = activeIdx + offsets[k];
+      if (idx < 0) break;
+      const ln = lyrics[idx];
+      if (!ln || !ln.text.trim()) break;
+      const nextLn = lyrics[idx + 1];
+      if (nextLn && nextLn.timeMs - ln.timeMs > 6000) break;
+      if (lyricClockMs - ln.timeMs > 16000) break;
+      const shift = k === 0 ? -13 : k === 1 ? 14 : -22;
+      layers.push({
+        lineIdx: idx,
+        nodes: buildConstellationNodes(ln, idx * 97 + 13, shift),
+        opacity: opacities[k],
+      });
+    }
+    return layers;
+  }, [lyrics, activeIdx, lyricClockMs]);
 
   const starNodes: StarNode[] = useMemo(() => {
     if (!activeLine) return [];
     return buildConstellationNodes(activeLine, activeIdx * 97 + 13, 0);
   }, [activeLine, activeIdx]);
 
-  const prevStarNodes: StarNode[] = useMemo(() => {
-    if (!prevLingeringLine) return [];
-    const shift = activeIdx % 2 === 0 ? -12 : 12;
-    return buildConstellationNodes(prevLingeringLine, (activeIdx - 1) * 97 + 13, shift);
-  }, [prevLingeringLine, activeIdx]);
-
   const lineProgress = useMemo(() => {
     if (!activeLine) return 0;
-    const rawEnd = nextLine ? nextLine.timeMs : activeLine.timeMs + 3500;
-    const cappedEnd = Math.min(rawEnd, activeLine.timeMs + 5500);
-    const span = Math.max(800, cappedEnd - activeLine.timeMs);
+    const wordsCount = activeLine.text.trim().split(/\s+/).filter(Boolean).length;
+    const span = nextLine
+      ? Math.max(800, Math.min(7000, (nextLine.timeMs - activeLine.timeMs) * 0.9))
+      : Math.min(7000, Math.max(2400, wordsCount * 560));
     return Math.max(0, Math.min(1, (lyricClockMs - activeLine.timeMs) / span));
   }, [activeLine, nextLine, lyricClockMs]);
+
+  const wordFloatIdx = useMemo(() => {
+    if (!activeLine || starNodes.length === 0) return 0;
+    const n = starNodes.length;
+    if (n === 1) return 0;
+
+    if (activeLine.words && activeLine.words.length >= n) {
+      for (let i = 0; i < n - 1; i++) {
+        const curT = activeLine.words[i].timeMs;
+        const nextT = activeLine.words[i + 1].timeMs;
+        if (lyricClockMs < curT) return Math.max(0, i - 0.15);
+        if (lyricClockMs <= nextT) {
+          const segSpan = Math.max(60, nextT - curT);
+          return i + Math.max(0, Math.min(1, (lyricClockMs - curT) / segSpan));
+        }
+      }
+      return n - 1;
+    }
+
+    const weights = starNodes.map((node) => {
+      const cleanLen = node.word.replace(/[^a-zA-Z0-9]/g, "").length;
+      return Math.max(2, cleanLen * 0.85 + 1.5);
+    });
+    const totalW = weights.reduce((acc, w) => acc + w, 0);
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      const startF = acc / totalW;
+      acc += weights[i];
+      const endF = acc / totalW;
+      if (lineProgress <= endF || i === n - 1) {
+        const local = Math.max(0, Math.min(1, (lineProgress - startF) / Math.max(0.01, endF - startF)));
+        return Math.min(n - 1, i + local);
+      }
+    }
+    return n - 1;
+  }, [activeLine, starNodes, lyricClockMs, lineProgress]);
 
   const hasDuration = media.durationMs > 0;
   const progressPct = hasDuration ? Math.min(100, (currentPosMs / media.durationMs) * 100) : 0;
@@ -507,6 +596,7 @@ export function PlayerView() {
   const renderScrubber = () => (
     <input
       type="range"
+      aria-label="Playback position"
       className={`mini-scrub ${!hasDuration ? "is-live" : ""}`}
       min={0}
       max={hasDuration ? media.durationMs : 100}
@@ -547,12 +637,16 @@ export function PlayerView() {
         </span>
         <div className="player-win-actions">
           <button
+            ref={menuBtnRef}
             type="button"
             className={`lyrics-pill ${menuOpen ? "active" : ""}`}
             onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Quick menu"
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
             title="Quick Menu"
           >
-            •••
+            <IconMore size={14} />
           </button>
           {expanded && (
             <>
@@ -560,43 +654,70 @@ export function PlayerView() {
                 type="button"
                 className={`lyrics-pill ${tab === "lyrics" ? "active" : ""}`}
                 onClick={() => openExpanded("lyrics")}
+                aria-label="Lyrics view"
+                title="Lyrics (L)"
               >
-                ✦ Lyrics
+                <IconSparkles size={13} />
+                <span>Lyrics</span>
               </button>
               <button
                 type="button"
                 className={`lyrics-pill ${tab === "artwork" ? "active" : ""}`}
                 onClick={() => openExpanded("artwork")}
+                aria-label="Artwork view"
+                title="Artwork (A)"
               >
-                ◈ Art
+                <IconArt size={13} />
+                <span>Art</span>
               </button>
               <button
                 type="button"
                 className={`lyrics-pill ${isFullscreen ? "active" : ""}`}
                 onClick={toggleFullscreen}
-                title="Toggle Fullscreen (Esc to exit)"
+                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                title="Toggle Fullscreen (F / Esc)"
               >
-                ⛶
+                <IconFullscreen size={13} />
               </button>
             </>
           )}
-          <button type="button" className="win-close-btn" onClick={minimizePlayer} title="Minimize">
-            ─
+          <button
+            type="button"
+            className="win-close-btn"
+            onClick={minimizePlayer}
+            aria-label="Minimize player"
+            title="Minimize"
+          >
+            <IconMinimize size={13} />
           </button>
-          <button type="button" className="win-close-btn" onClick={hidePlayer} title="Hide">
-            ✕
+          <button
+            type="button"
+            className="win-close-btn"
+            onClick={hidePlayer}
+            aria-label="Hide player"
+            title="Hide"
+          >
+            <IconClose size={13} />
           </button>
         </div>
       </div>
 
       {ipcError && (
-        <div className="error-toast" onClick={() => setIpcError(null)}>
-          {ipcError}
+        <div className="error-toast" role="alert">
+          <span className="error-toast-msg">{ipcError}</span>
+          <button
+            type="button"
+            className="error-toast-close"
+            onClick={() => setIpcError(null)}
+            aria-label="Dismiss error"
+          >
+            <IconClose size={12} />
+          </button>
         </div>
       )}
 
       {menuOpen && (
-        <div className="quick-menu-popover">
+        <div ref={menuRef} className="quick-menu-popover" role="menu" aria-label="Quick menu">
           <div className="qm-section">
             <span className="qm-label">Lyric Mode</span>
             <div className="qm-pills">
@@ -631,39 +752,55 @@ export function PlayerView() {
 
           <div className="qm-row">
             <span>Text Size</span>
-            <input
-              type="range"
-              min={0.75}
-              max={1.45}
-              step={0.05}
-              value={textScale}
-              onChange={(e) => setTextScale(parseFloat(e.target.value))}
-            />
+            <div className="qm-slider-wrap">
+              <input
+                type="range"
+                aria-label="Text size"
+                min={0.75}
+                max={1.45}
+                step={0.05}
+                value={textScale}
+                onChange={(e) => setTextScale(parseFloat(e.target.value))}
+              />
+              <span className="slider-val">{Math.round(textScale * 100)}%</span>
+            </div>
           </div>
 
           <label className="qm-toggle">
             <span>Auto Sync Colors</span>
-            <input
-              type="checkbox"
-              checked={settings.autoAlbumColors}
-              onChange={(e) => updateSettingFlag("autoAlbumColors", e.target.checked)}
-            />
+            <span className="switch switch-sm">
+              <input
+                type="checkbox"
+                aria-label="Auto sync colors"
+                checked={settings.autoAlbumColors}
+                onChange={(e) => updateSettingFlag("autoAlbumColors", e.target.checked)}
+              />
+              <span className="switch-track" />
+            </span>
           </label>
           <label className="qm-toggle">
             <span>Keep Screen Awake</span>
-            <input
-              type="checkbox"
-              checked={settings.keepScreenAwake}
-              onChange={(e) => updateSettingFlag("keepScreenAwake", e.target.checked)}
-            />
+            <span className="switch switch-sm">
+              <input
+                type="checkbox"
+                aria-label="Keep screen awake"
+                checked={settings.keepScreenAwake}
+                onChange={(e) => updateSettingFlag("keepScreenAwake", e.target.checked)}
+              />
+              <span className="switch-track" />
+            </span>
           </label>
           <label className="qm-toggle">
             <span>High Contrast</span>
-            <input
-              type="checkbox"
-              checked={highContrast}
-              onChange={(e) => setHighContrast(e.target.checked)}
-            />
+            <span className="switch switch-sm">
+              <input
+                type="checkbox"
+                aria-label="High contrast lyrics"
+                checked={highContrast}
+                onChange={(e) => setHighContrast(e.target.checked)}
+              />
+              <span className="switch-track" />
+            </span>
           </label>
 
           <div className="qm-pills">
@@ -702,27 +839,31 @@ export function PlayerView() {
           </div>
           <div className="mini-right-col">
             <div className="transport-btns">
-              <button type="button" onClick={() => sendAction("previous")} title="Previous">
-                ⏮
+              <button type="button" onClick={() => sendAction("previous")} aria-label="Previous track" title="Previous">
+                <IconPrev size={13} />
               </button>
               <button
                 type="button"
                 className="play-btn"
                 onClick={() => sendAction("play_pause")}
+                aria-label={media.isPlaying ? "Pause" : "Play"}
                 title={media.isPlaying ? "Pause" : "Play"}
               >
-                {media.isPlaying ? "⏸" : "▶"}
+                {media.isPlaying ? <IconPause size={13} /> : <IconPlay size={13} />}
               </button>
-              <button type="button" onClick={() => sendAction("next")} title="Next">
-                ⏭
+              <button type="button" onClick={() => sendAction("next")} aria-label="Next track" title="Next">
+                <IconNext size={13} />
               </button>
             </div>
             <button
               type="button"
               className="mini-lyrics-pill"
               onClick={() => openExpanded("lyrics")}
+              aria-label="Open lyrics"
+              title="Lyrics (L)"
             >
-              ✦ Lyrics
+              <IconSparkles size={12} />
+              <span>Lyrics</span>
             </button>
           </div>
         </div>
@@ -768,25 +909,26 @@ export function PlayerView() {
               {renderScrubber()}
               <span className="time-label">{hasDuration ? formatTime(media.durationMs) : "LIVE"}</span>
               <div className="transport-btns">
-                <button type="button" onClick={() => sendAction("previous")} title="Previous">
-                  ⏮
+                <button type="button" onClick={() => sendAction("previous")} aria-label="Previous track" title="Previous">
+                  <IconPrev size={13} />
                 </button>
-                <button type="button" onClick={() => seekTo(currentPosMs - 15000)} title="-15s">
+                <button type="button" onClick={() => seekTo(currentPosMs - 15000)} aria-label="Rewind 15 seconds" title="-15s">
                   -15
                 </button>
                 <button
                   type="button"
                   className="play-btn"
                   onClick={() => sendAction("play_pause")}
+                  aria-label={media.isPlaying ? "Pause" : "Play"}
                   title={media.isPlaying ? "Pause" : "Play"}
                 >
-                  {media.isPlaying ? "⏸" : "▶"}
+                  {media.isPlaying ? <IconPause size={13} /> : <IconPlay size={13} />}
                 </button>
-                <button type="button" onClick={() => seekTo(currentPosMs + 15000)} title="+15s">
+                <button type="button" onClick={() => seekTo(currentPosMs + 15000)} aria-label="Forward 15 seconds" title="+15s">
                   +15
                 </button>
-                <button type="button" onClick={() => sendAction("next")} title="Next">
-                  ⏭
+                <button type="button" onClick={() => sendAction("next")} aria-label="Next track" title="Next">
+                  <IconNext size={13} />
                 </button>
               </div>
             </div>
@@ -807,6 +949,22 @@ export function PlayerView() {
                   height: `${st.size}px`,
                   animationDelay: `${st.delay}s`,
                   animationDuration: `${st.duration}s`,
+                }}
+              />
+            ))}
+          </div>
+          <div className="dust-motes" aria-hidden="true">
+            {DUST_MOTES.map((mote, idx) => (
+              <span
+                key={idx}
+                className="dust-mote"
+                style={{
+                  left: `${mote.x}%`,
+                  top: `${mote.y}%`,
+                  width: `${mote.size}px`,
+                  height: `${mote.size}px`,
+                  animationDelay: `${mote.delay}s`,
+                  animationDuration: `${mote.duration}s`,
                 }}
               />
             ))}
@@ -856,10 +1014,17 @@ export function PlayerView() {
             <div className="constellation-empty">♪</div>
           ) : lyricMode === "constellation" ? (
             <>
-              <svg className="constellation-lines" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <svg className="constellation-lines" viewBox="0 0 1000 1000" preserveAspectRatio="none">
                 <defs>
                   <filter id="line-glow" x="-20%" y="-20%" width="140%" height="140%">
-                    <feGaussianBlur stdDeviation="0.55" result="blur" />
+                    <feGaussianBlur stdDeviation="4" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                  <filter id="comet-glow" x="-100%" y="-100%" width="300%" height="300%">
+                    <feGaussianBlur stdDeviation="6" result="blur" />
                     <feMerge>
                       <feMergeNode in="blur" />
                       <feMergeNode in="SourceGraphic" />
@@ -867,64 +1032,87 @@ export function PlayerView() {
                   </filter>
                 </defs>
 
-                {prevStarNodes.map((node, i) => {
-                  if (i === 0) return null;
-                  const prev = prevStarNodes[i - 1];
-                  return (
-                    <line
-                      key={`prev-${activeIdx - 1}-line-${i}`}
-                      x1={prev.x}
-                      y1={prev.y}
-                      x2={node.x}
-                      y2={node.y}
-                      vectorEffect="non-scaling-stroke"
-                      className="lingering"
-                    />
-                  );
-                })}
+                {lingeringLayers.map((layer) =>
+                  layer.nodes.map((node, i) => {
+                    if (i === 0) return null;
+                    const prev = layer.nodes[i - 1];
+                    return (
+                      <line
+                        key={`prev-${layer.lineIdx}-line-${i}`}
+                        x1={prev.x * 10}
+                        y1={(prev.y - 2.2) * 10}
+                        x2={node.x * 10}
+                        y2={(node.y - 2.2) * 10}
+                        vectorEffect="non-scaling-stroke"
+                        className="lingering"
+                        style={{ opacity: layer.opacity }}
+                      />
+                    );
+                  })
+                )}
 
                 {starNodes.map((node, i) => {
                   if (i === 0) return null;
                   const prev = starNodes[i - 1];
-                  const segWord = activeLine.words?.[i];
-                  const lit = segWord
-                    ? lyricClockMs >= segWord.timeMs
-                    : lineProgress >= (i / Math.max(1, starNodes.length)) * 0.85;
+                  const segProg = Math.max(0, Math.min(1, wordFloatIdx - (i - 1)));
+                  if (segProg <= 0) return null;
+                  const x1 = prev.x * 10;
+                  const y1 = (prev.y - 2.2) * 10;
+                  const x2 = node.x * 10;
+                  const y2 = (node.y - 2.2) * 10;
+                  const curX = x1 + (x2 - x1) * segProg;
+                  const curY = y1 + (y2 - y1) * segProg;
                   return (
                     <line
                       key={`${activeIdx}-line-${i}`}
-                      x1={prev.x}
-                      y1={prev.y}
-                      x2={node.x}
-                      y2={node.y}
+                      x1={x1}
+                      y1={y1}
+                      x2={curX}
+                      y2={curY}
                       vectorEffect="non-scaling-stroke"
-                      filter={lit ? "url(#line-glow)" : undefined}
-                      className={lit ? "lit" : ""}
+                      filter="url(#line-glow)"
+                      className="lit"
                     />
                   );
                 })}
+
+                {starNodes.length > 0 && (() => {
+                  const idxFloor = Math.min(starNodes.length - 1, Math.max(0, Math.floor(wordFloatIdx)));
+                  const idxNext = Math.min(starNodes.length - 1, idxFloor + 1);
+                  const frac = Math.max(0, Math.min(1, wordFloatIdx - idxFloor));
+                  const a = starNodes[idxFloor];
+                  const b = starNodes[idxNext];
+                  const cx = (a.x + (b.x - a.x) * frac) * 10;
+                  const cy = (a.y - 2.2 + (b.y - a.y) * frac) * 10;
+                  return (
+                    <g className="comet-head" filter="url(#comet-glow)">
+                      <circle cx={cx} cy={cy} r={14} className="comet-halo" />
+                      <circle cx={cx} cy={cy} r={5.5} className="comet-core" />
+                    </g>
+                  );
+                })()}
               </svg>
 
-              {prevStarNodes.map((node, i) => (
-                <div
-                  key={`prev-${activeIdx - 1}-${i}`}
-                  className="star-word lingering"
-                  style={{
-                    left: `${node.x}%`,
-                    top: `${node.y}%`,
-                    fontSize: `${15 * node.size * textScale}px`,
-                  }}
-                >
-                  <span className="star-dot">✦</span>
-                  <span className="star-text">{node.word}</span>
-                </div>
-              ))}
+              {lingeringLayers.map((layer) =>
+                layer.nodes.map((node, i) => (
+                  <div
+                    key={`prev-${layer.lineIdx}-${i}`}
+                    className="star-word lingering"
+                    style={{
+                      left: `${node.x}%`,
+                      top: `${node.y}%`,
+                      fontSize: `${15 * node.size * textScale}px`,
+                      opacity: layer.opacity,
+                    }}
+                  >
+                    <span className="star-dot"><IconSparkles size={10} /></span>
+                    <span className="star-text">{node.word}</span>
+                  </div>
+                ))
+              )}
 
-              {starNodes.map((node, i) => {
-                const wordTs = activeLine.words?.[i];
-                const isLit = wordTs
-                  ? lyricClockMs >= wordTs.timeMs
-                  : lineProgress >= (i / Math.max(1, starNodes.length)) * 0.88;
+              {starNodes.slice(0, Math.min(starNodes.length, Math.floor(wordFloatIdx) + 1)).map((node, i) => {
+                const isLit = i <= wordFloatIdx + 0.12;
                 return (
                   <div
                     key={`${activeIdx}-${i}`}
@@ -935,15 +1123,11 @@ export function PlayerView() {
                       fontSize: `${15 * node.size * textScale}px`,
                     }}
                   >
-                    <span className="star-dot">✦</span>
+                    <span className="star-dot"><IconSparkles size={10} /></span>
                     <span className="star-text">{node.word}</span>
                   </div>
                 );
               })}
-
-              {nextLine && nextLine.text.trim() && (
-                <div className="constellation-next">{nextLine.text}</div>
-              )}
             </>
           ) : lyricMode === "typewriter" ? (
             <div className="classic-lyrics-view">
@@ -974,28 +1158,29 @@ export function PlayerView() {
             {renderScrubber()}
             <span className="time-label">{hasDuration ? formatTime(media.durationMs) : "LIVE"}</span>
             <div className="transport-btns">
-              <button type="button" onClick={() => sendAction("previous")} title="Previous">
-                ⏮
+              <button type="button" onClick={() => sendAction("previous")} aria-label="Previous track" title="Previous">
+                <IconPrev size={13} />
               </button>
               <button
                 type="button"
                 className="play-btn"
                 onClick={() => sendAction("play_pause")}
+                aria-label={media.isPlaying ? "Pause" : "Play"}
                 title={media.isPlaying ? "Pause" : "Play"}
               >
-                {media.isPlaying ? "⏸" : "▶"}
+                {media.isPlaying ? <IconPause size={13} /> : <IconPlay size={13} />}
               </button>
-              <button type="button" onClick={() => sendAction("next")} title="Next">
-                ⏭
+              <button type="button" onClick={() => sendAction("next")} aria-label="Next track" title="Next">
+                <IconNext size={13} />
               </button>
             </div>
             <div className="sync-nudge" title="Bluetooth Lyrics Sync Offset">
-              <button type="button" onClick={() => nudgeLyricsOffset(-200)}>
-                −
+              <button type="button" onClick={() => nudgeLyricsOffset(-200)} aria-label="Decrease lyrics offset">
+                <IconMinus size={11} />
               </button>
               <span>{((settings.lyricsOffsetMs || 0) / 1000).toFixed(1)}s</span>
-              <button type="button" onClick={() => nudgeLyricsOffset(200)}>
-                +
+              <button type="button" onClick={() => nudgeLyricsOffset(200)} aria-label="Increase lyrics offset">
+                <IconPlus size={11} />
               </button>
             </div>
           </div>
