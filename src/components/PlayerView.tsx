@@ -101,6 +101,17 @@ const DUST_MOTES: DustMote[] = Array.from({ length: 14 }, (_, i) => {
   };
 });
 
+function FourPointStar({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M12 1.5 L14.4 9.6 L22.5 12 L14.4 14.4 L12 22.5 L9.6 14.4 L1.5 12 L9.6 9.6 Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 interface StarNode {
   word: string;
   x: number;
@@ -133,13 +144,13 @@ function buildConstellationNodes(
 
     let size = 1.05;
     if (isFunc) {
-      size = 0.65;
+      size = 0.72;
     } else if (word.length >= 6 || hasPunct || i === n - 1) {
-      size = 1.5 + rng() * 0.35;
+      size = 1.6 + rng() * 0.5;
     } else {
-      size = 1.0 + rng() * 0.22;
+      size = 1.05 + rng() * 0.22;
     }
-    if (twoRows) size *= 0.86;
+    if (twoRows) size *= 0.88;
 
     const wEst = Math.max(6, word.length * 1.45 * size + 4);
     const minX = Math.max(10, wEst * 0.55 + 3);
@@ -159,8 +170,9 @@ function buildConstellationNodes(
       if (prevSameRow) {
         cx = Math.max(cx, prevSameRow.x + (prevSameRow.wEst + wEst) * 0.42);
       }
+      const zig = (rowIdx % 2 === 0 ? -1 : 1) * 7 * dirY;
       const wave = Math.sin(t * Math.PI * 1.6 + phase) * 6 * dirY;
-      cy = (row === 0 ? 31 : 60) + wave + (rng() - 0.5) * 4;
+      cy = (row === 0 ? 31 : 60) + wave + zig;
     } else {
       const t = n === 1 ? 0.5 : i / (n - 1);
       cx = 14 + t * 72 + (rng() - 0.5) * 4;
@@ -170,24 +182,32 @@ function buildConstellationNodes(
       }
 
       if (pattern === 0) {
-        // Gentle sine wave
-        cy = 48 + Math.sin(t * Math.PI * 1.8 + phase) * 16 * dirY;
-      } else if (pattern === 1) {
-        // Parabolic arc
+        // Arc + alternating constellation peaks
         const arc = 4 * t * (1 - t);
-        cy = 48 + (arc - 0.5) * 28 * dirY;
+        cy = 48 + (arc - 0.5) * 30 * dirY + (i % 2 === 0 ? -6 : 6);
+      } else if (pattern === 1) {
+        // Triangle / zigzag web
+        cy = 48 + (i % 2 === 0 ? -14 : 14) * dirY + (t - 0.5) * 12;
       } else if (pattern === 2) {
-        // Diagonal climb/descent
-        cy = 48 + (t - 0.5) * 30 * dirY + (rng() - 0.5) * 5;
+        // Loop-like S-wave
+        cy = 48 + Math.sin(t * Math.PI * 2.2 + phase) * 20 * dirY;
       } else {
-        // S-curve
-        cy = 48 + Math.sin((t - 0.5) * Math.PI * 2) * 16 * dirY;
+        // Diagonal climb with vertical offset
+        cy = 48 + (t - 0.5) * 34 * dirY + (i % 2 === 0 ? -5 : 5);
       }
     }
 
     cy += regionShiftY;
     cx = Math.max(minX, Math.min(maxX, cx));
     cy = Math.max(18, Math.min(76, cy));
+
+    const prevPlaced = placed.length > 0 ? placed[placed.length - 1] : null;
+    if (prevPlaced && Math.abs(cy - prevPlaced.y) < 8) {
+      const pushUp = prevPlaced.y > 48;
+      cy = pushUp
+        ? Math.max(18, prevPlaced.y - (9 + rng() * 5))
+        : Math.min(76, prevPlaced.y + (9 + rng() * 5));
+    }
 
     placed.push({ word, x: cx, y: cy, size, wEst });
   }
@@ -1023,13 +1043,6 @@ export function PlayerView() {
                       <feMergeNode in="SourceGraphic" />
                     </feMerge>
                   </filter>
-                  <filter id="comet-glow" x="-100%" y="-100%" width="300%" height="300%">
-                    <feGaussianBlur stdDeviation="6" result="blur" />
-                    <feMerge>
-                      <feMergeNode in="blur" />
-                      <feMergeNode in="SourceGraphic" />
-                    </feMerge>
-                  </filter>
                 </defs>
 
                 {lingeringLayers.map((layer) =>
@@ -1045,7 +1058,6 @@ export function PlayerView() {
                         y2={(node.y - 2.2) * 10}
                         vectorEffect="non-scaling-stroke"
                         className="lingering"
-                        style={{ opacity: layer.opacity }}
                       />
                     );
                   })
@@ -1075,55 +1087,61 @@ export function PlayerView() {
                     />
                   );
                 })}
-
-                {starNodes.length > 0 && (() => {
-                  const idxFloor = Math.min(starNodes.length - 1, Math.max(0, Math.floor(wordFloatIdx)));
-                  const idxNext = Math.min(starNodes.length - 1, idxFloor + 1);
-                  const frac = Math.max(0, Math.min(1, wordFloatIdx - idxFloor));
-                  const a = starNodes[idxFloor];
-                  const b = starNodes[idxNext];
-                  const cx = (a.x + (b.x - a.x) * frac) * 10;
-                  const cy = (a.y - 2.2 + (b.y - a.y) * frac) * 10;
-                  return (
-                    <g className="comet-head" filter="url(#comet-glow)">
-                      <circle cx={cx} cy={cy} r={14} className="comet-halo" />
-                      <circle cx={cx} cy={cy} r={5.5} className="comet-core" />
-                    </g>
-                  );
-                })()}
               </svg>
 
-              {lingeringLayers.map((layer) =>
-                layer.nodes.map((node, i) => (
+              {starNodes.length > 0 && (() => {
+                const idxFloor = Math.min(starNodes.length - 1, Math.max(0, Math.floor(wordFloatIdx)));
+                const idxNext = Math.min(starNodes.length - 1, idxFloor + 1);
+                const frac = Math.max(0, Math.min(1, wordFloatIdx - idxFloor));
+                const a = starNodes[idxFloor];
+                const b = starNodes[idxNext];
+                const cometX = a.x + (b.x - a.x) * frac;
+                const cometY = a.y - 2.2 + (b.y - a.y) * frac;
+                return (
                   <div
-                    key={`prev-${layer.lineIdx}-${i}`}
-                    className="star-word lingering"
-                    style={{
-                      left: `${node.x}%`,
-                      top: `${node.y}%`,
-                      fontSize: `${15 * node.size * textScale}px`,
-                      opacity: layer.opacity,
-                    }}
+                    className="comet-head"
+                    style={{ left: `${cometX}%`, top: `${cometY}%` }}
+                    aria-hidden="true"
                   >
-                    <span className="star-dot"><IconSparkles size={10} /></span>
-                    <span className="star-text">{node.word}</span>
+                    <FourPointStar size={14} />
                   </div>
-                ))
+                );
+              })()}
+
+              {lingeringLayers.map((layer) =>
+                layer.nodes.map((node, i) => {
+                  const starSize = Math.round(Math.max(10, Math.min(22, 10 + (node.size - 0.72) * 8.5)));
+                  return (
+                    <div
+                      key={`prev-${layer.lineIdx}-${i}`}
+                      className="star-word lingering"
+                      style={{
+                        left: `${node.x}%`,
+                        top: `${node.y}%`,
+                        fontSize: `${16 * node.size * textScale}px`,
+                      }}
+                    >
+                      <span className="star-dot"><FourPointStar size={starSize} /></span>
+                      <span className="star-text">{node.word}</span>
+                    </div>
+                  );
+                })
               )}
 
               {starNodes.slice(0, Math.min(starNodes.length, Math.floor(wordFloatIdx) + 1)).map((node, i) => {
                 const isLit = i <= wordFloatIdx + 0.12;
+                const starSize = Math.round(Math.max(10, Math.min(22, 10 + (node.size - 0.72) * 8.5)));
                 return (
                   <div
                     key={`${activeIdx}-${i}`}
-                    className={`star-word ${isLit ? "lit" : ""}`}
+                    className={`star-word ${isLit ? "lit" : ""} ${node.size >= 1.45 ? "is-hero" : ""}`}
                     style={{
                       left: `${node.x}%`,
                       top: `${node.y}%`,
-                      fontSize: `${15 * node.size * textScale}px`,
+                      fontSize: `${16 * node.size * textScale}px`,
                     }}
                   >
-                    <span className="star-dot"><IconSparkles size={10} /></span>
+                    <span className="star-dot"><FourPointStar size={starSize} /></span>
                     <span className="star-text">{node.word}</span>
                   </div>
                 );
