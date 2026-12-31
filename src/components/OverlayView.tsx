@@ -199,7 +199,7 @@ void main() {
     if (u_mode == 0) {
       colorMix = 0.5 + 0.5 * sin(angle * 2.0 + t * 0.9 + sin(angle - t * 0.45) * 0.8);
     } else if (u_mode == 3) {
-      colorMix = 0.5 + 0.5 * sin(angle * 1.5 - u_midPhase * 0.7 + sin(angle + t * 0.4) * 0.9);
+      colorMix = 0.5 + 0.5 * sin(angle * 2.0 - u_midPhase * 0.7 + sin(angle + t * 0.4) * 0.9);
     } else if (u_mode == 4) {
       colorMix = 0.5 + 0.5 * cos(angle - t * 2.0);
     } else if (u_mode == 1) {
@@ -224,8 +224,8 @@ void main() {
     float lobe3 = pow(0.5 + 0.5 * cos(angle - u_midPhase * 0.55 + 4.2), 2.6) * 0.55;
     float lobes = clamp(max(lobe1, max(lobe2, lobe3)), 0.0, 1.0);
 
-    // High-frequency organic perimeter shimmer via angular hash noise
-    float shimmer = (valueNoise(angle * 14.0 + t * 6.5) - 0.5) * (0.28 * u_high);
+    // High-frequency organic perimeter shimmer via periodic angular hash noise
+    float shimmer = (valueNoise(cos(angle) * 6.0 + sin(angle) * 6.0 + t * 6.5) - 0.5) * (0.28 * u_high);
     float energyGain = 0.35 + 0.65 * clamp(beatBoost * 0.7 + u_mid * 0.45, 0.0, 1.0);
     modePulse = clamp(0.08 + lobes * energyGain * 1.15 + shimmer, 0.06, 1.25);
   } else if (u_mode == 4) {

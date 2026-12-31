@@ -120,21 +120,33 @@ interface StarNode {
   wEst: number;
 }
 
+const SKY_ZONES = [
+  { xMin: 14, xMax: 68, yMin: 20, yMax: 58 }, // left-upper (54% x 38%)
+  { xMin: 28, xMax: 86, yMin: 22, yMax: 60 }, // right-upper (58% x 38%)
+  { xMin: 18, xMax: 78, yMin: 38, yMax: 76 }, // center-lower (60% x 38%)
+  { xMin: 24, xMax: 84, yMin: 26, yMax: 68 }, // right-mid (60% x 42%)
+];
+
 function buildConstellationNodes(
   line: LyricLine,
-  lineSeed: number,
-  regionShiftY = 0
+  lineIdx: number
 ): StarNode[] {
   const words = line.text.split(/\s+/).filter(Boolean);
   const n = words.length;
   if (n === 0) return [];
 
+  const zone = SKY_ZONES[Math.abs(lineIdx) % SKY_ZONES.length];
+  const lineSeed = lineIdx * 97 + 13;
   const rng = mulberry32(lineSeed + line.timeMs);
   const pattern = Math.floor(rng() * 4);
   const dirY = rng() > 0.5 ? 1 : -1;
   const phase = rng() * Math.PI * 2;
   const twoRows = n > 7;
   const placed: StarNode[] = [];
+
+  const zoneW = zone.xMax - zone.xMin;
+  const zoneH = zone.yMax - zone.yMin;
+  const zoneMidY = (zone.yMin + zone.yMax) * 0.5;
 
   for (let i = 0; i < n; i++) {
     const word = words[i];
@@ -153,11 +165,11 @@ function buildConstellationNodes(
     if (twoRows) size *= 0.88;
 
     const wEst = Math.max(6, word.length * 1.45 * size + 4);
-    const minX = Math.max(10, wEst * 0.55 + 3);
-    const maxX = Math.min(90, 97 - wEst * 0.55);
+    const minX = Math.max(14, wEst * 0.55 + 3);
+    const maxX = Math.min(86, 89 - wEst * 0.55);
 
-    let cx = 50;
-    let cy = 48;
+    let cx = zone.xMin + zoneW * 0.5;
+    let cy = zoneMidY;
 
     if (twoRows) {
       const half = Math.ceil(n / 2);
@@ -165,48 +177,43 @@ function buildConstellationNodes(
       const rowIdx = row === 0 ? i : i - half;
       const rowLen = row === 0 ? half : n - half;
       const t = rowLen <= 1 ? 0.5 : rowIdx / (rowLen - 1);
-      cx = 14 + t * 72 + (rng() - 0.5) * 3;
+      cx = zone.xMin + t * zoneW + (rng() - 0.5) * 2.5;
       const prevSameRow = rowIdx > 0 ? placed[placed.length - 1] : null;
       if (prevSameRow) {
-        cx = Math.max(cx, prevSameRow.x + (prevSameRow.wEst + wEst) * 0.42);
+        cx = Math.max(cx, prevSameRow.x + Math.max(5.5, (prevSameRow.wEst + wEst) * 0.34));
       }
-      const zig = (rowIdx % 2 === 0 ? -1 : 1) * 7 * dirY;
-      const wave = Math.sin(t * Math.PI * 1.6 + phase) * 6 * dirY;
-      cy = (row === 0 ? 31 : 60) + wave + zig;
+      const zig = (rowIdx % 2 === 0 ? -1 : 1) * 4.5 * dirY;
+      const wave = Math.sin(t * Math.PI * 1.5 + phase) * (zoneH * 0.14) * dirY;
+      cy = (row === 0 ? zone.yMin + zoneH * 0.24 : zone.yMin + zoneH * 0.76) + wave + zig;
     } else {
       const t = n === 1 ? 0.5 : i / (n - 1);
-      cx = 14 + t * 72 + (rng() - 0.5) * 4;
+      cx = zone.xMin + t * zoneW + (rng() - 0.5) * 3;
       const prev = placed.length > 0 ? placed[placed.length - 1] : null;
       if (prev) {
-        cx = Math.max(cx, prev.x + Math.max(7, (prev.wEst + wEst) * 0.42));
+        cx = Math.max(cx, prev.x + Math.max(6, (prev.wEst + wEst) * 0.36));
       }
 
       if (pattern === 0) {
-        // Arc + alternating constellation peaks
         const arc = 4 * t * (1 - t);
-        cy = 48 + (arc - 0.5) * 30 * dirY + (i % 2 === 0 ? -6 : 6);
+        cy = zoneMidY + (arc - 0.5) * (zoneH * 0.72) * dirY + (i % 2 === 0 ? -4 : 4);
       } else if (pattern === 1) {
-        // Triangle / zigzag web
-        cy = 48 + (i % 2 === 0 ? -14 : 14) * dirY + (t - 0.5) * 12;
+        cy = zoneMidY + (i % 2 === 0 ? -1 : 1) * (zoneH * 0.36) * dirY + (t - 0.5) * 8;
       } else if (pattern === 2) {
-        // Loop-like S-wave
-        cy = 48 + Math.sin(t * Math.PI * 2.2 + phase) * 20 * dirY;
+        cy = zoneMidY + Math.sin(t * Math.PI * 2.0 + phase) * (zoneH * 0.42) * dirY;
       } else {
-        // Diagonal climb with vertical offset
-        cy = 48 + (t - 0.5) * 34 * dirY + (i % 2 === 0 ? -5 : 5);
+        cy = zoneMidY + (t - 0.5) * (zoneH * 0.76) * dirY + (i % 2 === 0 ? -4 : 4);
       }
     }
 
-    cy += regionShiftY;
     cx = Math.max(minX, Math.min(maxX, cx));
-    cy = Math.max(18, Math.min(76, cy));
+    cy = Math.max(20, Math.min(76, cy));
 
     const prevPlaced = placed.length > 0 ? placed[placed.length - 1] : null;
     if (prevPlaced && Math.abs(cy - prevPlaced.y) < 8) {
-      const pushUp = prevPlaced.y > 48;
+      const pushUp = prevPlaced.y > zoneMidY;
       cy = pushUp
-        ? Math.max(18, prevPlaced.y - (9 + rng() * 5))
-        : Math.min(76, prevPlaced.y + (9 + rng() * 5));
+        ? Math.max(20, prevPlaced.y - (9 + rng() * 4))
+        : Math.min(76, prevPlaced.y + (9 + rng() * 4));
     }
 
     placed.push({ word, x: cx, y: cy, size, wEst });
@@ -306,6 +313,20 @@ export function PlayerView() {
   useEffect(() => {
     fetchLyrics(false);
   }, [media.hasSession, media.title, media.artist, media.album]);
+
+  useEffect(() => {
+    if (!media.hasSession || media.coverDataUrl) return;
+    const id = window.setTimeout(() => {
+      invoke<MediaInfo>("get_media_info")
+        .then((fresh) => {
+          if (fresh.hasSession && fresh.coverDataUrl) {
+            setMedia(fresh);
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(id);
+  }, [media.hasSession, media.coverDataUrl, media.title, media.artist]);
 
   useEffect(() => {
     if (!media.isPlaying) return;
@@ -533,29 +554,23 @@ export function PlayerView() {
   const lingeringLayers = useMemo(() => {
     const layers: { lineIdx: number; nodes: StarNode[]; opacity: number }[] = [];
     if (activeIdx <= 0) return layers;
-    const offsets = [-1, -2, -3];
-    const opacities = [0.22, 0.1, 0.05];
-    for (let k = 0; k < offsets.length; k++) {
-      const idx = activeIdx + offsets[k];
-      if (idx < 0) break;
-      const ln = lyrics[idx];
-      if (!ln || !ln.text.trim()) break;
-      const nextLn = lyrics[idx + 1];
-      if (nextLn && nextLn.timeMs - ln.timeMs > 6000) break;
-      if (lyricClockMs - ln.timeMs > 16000) break;
-      const shift = k === 0 ? -13 : k === 1 ? 14 : -22;
-      layers.push({
-        lineIdx: idx,
-        nodes: buildConstellationNodes(ln, idx * 97 + 13, shift),
-        opacity: opacities[k],
-      });
-    }
+    const idx = activeIdx - 1;
+    const ln = lyrics[idx];
+    if (!ln || !ln.text.trim()) return layers;
+    const nextLn = lyrics[idx + 1];
+    if (nextLn && nextLn.timeMs - ln.timeMs > 6000) return layers;
+    if (lyricClockMs - ln.timeMs >= 1400) return layers;
+    layers.push({
+      lineIdx: idx,
+      nodes: buildConstellationNodes(ln, idx),
+      opacity: 0.24,
+    });
     return layers;
   }, [lyrics, activeIdx, lyricClockMs]);
 
   const starNodes: StarNode[] = useMemo(() => {
     if (!activeLine) return [];
-    return buildConstellationNodes(activeLine, activeIdx * 97 + 13, 0);
+    return buildConstellationNodes(activeLine, activeIdx);
   }, [activeLine, activeIdx]);
 
   const lineProgress = useMemo(() => {
@@ -956,39 +971,43 @@ export function PlayerView() {
         </div>
       ) : (
         <div className="constellation-stage" style={{ fontFamily: "var(--lyric-font)" }}>
-          <div className="nebula-glow" aria-hidden="true" />
-          <div className="bg-starfield" aria-hidden="true">
-            {BG_STARS.map((st, idx) => (
-              <span
-                key={idx}
-                className="bg-star"
-                style={{
-                  left: `${st.x}%`,
-                  top: `${st.y}%`,
-                  width: `${st.size}px`,
-                  height: `${st.size}px`,
-                  animationDelay: `${st.delay}s`,
-                  animationDuration: `${st.duration}s`,
-                }}
-              />
-            ))}
-          </div>
-          <div className="dust-motes" aria-hidden="true">
-            {DUST_MOTES.map((mote, idx) => (
-              <span
-                key={idx}
-                className="dust-mote"
-                style={{
-                  left: `${mote.x}%`,
-                  top: `${mote.y}%`,
-                  width: `${mote.size}px`,
-                  height: `${mote.size}px`,
-                  animationDelay: `${mote.delay}s`,
-                  animationDuration: `${mote.duration}s`,
-                }}
-              />
-            ))}
-          </div>
+          {lyricMode !== "constellation" && (
+            <>
+              <div className="nebula-glow" aria-hidden="true" />
+              <div className="bg-starfield" aria-hidden="true">
+                {BG_STARS.map((st, idx) => (
+                  <span
+                    key={idx}
+                    className="bg-star"
+                    style={{
+                      left: `${st.x}%`,
+                      top: `${st.y}%`,
+                      width: `${st.size}px`,
+                      height: `${st.size}px`,
+                      animationDelay: `${st.delay}s`,
+                      animationDuration: `${st.duration}s`,
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="dust-motes" aria-hidden="true">
+                {DUST_MOTES.map((mote, idx) => (
+                  <span
+                    key={idx}
+                    className="dust-mote"
+                    style={{
+                      left: `${mote.x}%`,
+                      top: `${mote.y}%`,
+                      width: `${mote.size}px`,
+                      height: `${mote.size}px`,
+                      animationDelay: `${mote.delay}s`,
+                      animationDuration: `${mote.duration}s`,
+                    }}
+                  />
+                ))}
+              </div>
+            </>
+          )}
           {!media.hasSession ? (
             <div className="constellation-empty">Play a song to start Lyrics</div>
           ) : loadingLyrics ? (
@@ -1118,7 +1137,7 @@ export function PlayerView() {
                       style={{
                         left: `${node.x}%`,
                         top: `${node.y}%`,
-                        fontSize: `${16 * node.size * textScale}px`,
+                        fontSize: `${(isFullscreen ? 19 : 18) * node.size * textScale}px`,
                       }}
                     >
                       <span className="star-dot"><FourPointStar size={starSize} /></span>
@@ -1138,7 +1157,7 @@ export function PlayerView() {
                     style={{
                       left: `${node.x}%`,
                       top: `${node.y}%`,
-                      fontSize: `${16 * node.size * textScale}px`,
+                      fontSize: `${(isFullscreen ? 19 : 18) * node.size * textScale}px`,
                     }}
                   >
                     <span className="star-dot"><FourPointStar size={starSize} /></span>

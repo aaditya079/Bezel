@@ -61,9 +61,44 @@ pub fn clean_search_term(s: &str) -> String {
             _ => {}
         }
     }
-    let no_remaster = out.split(" - Remaster").next().unwrap_or(&out);
-    let no_feat = no_remaster.split(" feat.").next().unwrap_or(no_remaster);
-    no_feat.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut trimmed = out.as_str();
+    if let Some(stripped) = trimmed.strip_suffix(" - Topic") {
+        trimmed = stripped;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let mut cut = trimmed.len();
+    for marker in [" - remaster", " feat.", " ft.", " featuring "] {
+        if let Some(pos) = lower.find(marker) {
+            cut = cut.min(pos);
+        }
+    }
+    trimmed[..cut].split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn extract_primary_artist(clean_artist: &str) -> String {
+    for sep in [",", " & ", " x ", " / "] {
+        if let Some(pos) = clean_artist.find(sep) {
+            let head = clean_artist[..pos].trim();
+            if !head.is_empty() {
+                return head.to_string();
+            }
+        }
+    }
+    clean_artist.to_string()
+}
+
+fn detect_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        "image/png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.starts_with(b"BM") {
+        "image/bmp"
+    } else {
+        "image/jpeg"
+    }
 }
 
 fn rgb_to_hex(r: u8, g: u8, b: u8) -> String {
@@ -105,7 +140,7 @@ fn color_distance(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
 
 pub fn extract_album_colors(bytes: &[u8]) -> Option<(String, String)> {
     let img = image::load_from_memory(bytes).ok()?;
-    let small = img.resize_exact(48, 48, FilterType::Triangle).to_rgba8();
+    let small = img.resize_exact(32, 32, FilterType::Nearest).to_rgba8();
 
     let mut buckets: HashMap<(u8, u8, u8), (f64, f64, f64, f64)> = HashMap::new();
 
@@ -200,33 +235,23 @@ fn url_encode_query(s: &str) -> String {
     out
 }
 
-fn fetch_itunes_artwork(title: &str, artist: &str) -> Option<Vec<u8>> {
-    let clean_title = clean_search_term(title);
-    let clean_artist = clean_search_term(artist);
-    let query = format!("{} {}", clean_artist, clean_title).trim().to_string();
-    if query.is_empty() {
+fn download_image_bytes(url: &str) -> Option<Vec<u8>> {
+    let img_resp = match ureq::get(url)
+        .set("User-Agent", "Bezel/0.2")
+        .timeout(Duration::from_secs(5))
+        .call()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[bezel][art] image download failed ({}): {}", url, e);
+            return None;
+        }
+    };
+    let mut bytes = Vec::new();
+    if let Err(e) = std::io::Read::read_to_end(&mut img_resp.into_reader(), &mut bytes) {
+        eprintln!("[bezel][art] image read failed ({}): {}", url, e);
         return None;
     }
-    let url = format!(
-        "https://itunes.apple.com/search?term={}&entity=song&limit=1",
-        url_encode_query(&query)
-    );
-    let resp = ureq::get(&url).timeout(Duration::from_secs(4)).call().ok()?;
-    let text = resp.into_string().ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let art_url = json
-        .get("results")?
-        .get(0)?
-        .get("artworkUrl100")?
-        .as_str()?
-        .replace("100x100bb", "600x600bb");
-
-    let img_resp = ureq::get(&art_url)
-        .timeout(Duration::from_secs(4))
-        .call()
-        .ok()?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut img_resp.into_reader(), &mut bytes).ok()?;
     if bytes.is_empty() {
         None
     } else {
@@ -234,25 +259,245 @@ fn fetch_itunes_artwork(title: &str, artist: &str) -> Option<Vec<u8>> {
     }
 }
 
-struct ArtworkCache {
-    map: HashMap<String, (String, (String, String))>,
-    order: VecDeque<String>,
-    last_fetch: Instant,
-    pending: Option<String>,
+fn artist_matches(candidate: &str, expected: &str) -> bool {
+    let exp = expected.trim().to_ascii_lowercase();
+    let cand = candidate.trim().to_ascii_lowercase();
+    if exp.is_empty() || cand.is_empty() {
+        return false;
+    }
+    cand == exp || cand.contains(&exp) || exp.contains(&cand)
 }
 
-impl ArtworkCache {
-    fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-            order: VecDeque::new(),
-            last_fetch: Instant::now() - Duration::from_secs(10),
-            pending: None,
+fn search_itunes(term: &str, entity: &str, limit: usize, expected_artist: &str) -> Option<Vec<u8>> {
+    let query = term.trim();
+    if query.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "https://itunes.apple.com/search?term={}&entity={}&limit={}",
+        url_encode_query(query),
+        entity,
+        limit
+    );
+    let resp = match ureq::get(&url)
+        .set("User-Agent", "Bezel/0.2")
+        .timeout(Duration::from_secs(3))
+        .call()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[bezel][art] iTunes search failed ({}): {}", url, e);
+            return None;
+        }
+    };
+    let text = resp.into_string().ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let results = json.get("results")?.as_array()?;
+
+    let mut preferred: Vec<&str> = Vec::new();
+    let mut fallback: Vec<&str> = Vec::new();
+    for item in results {
+        let Some(raw_url) = item.get("artworkUrl100").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let cand_artist = item
+            .get("artistName")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if artist_matches(cand_artist, expected_artist) {
+            preferred.push(raw_url);
+        } else {
+            fallback.push(raw_url);
         }
     }
 
-    fn get(&self, key: &str) -> Option<&(String, (String, String))> {
-        self.map.get(key)
+    for raw_url in preferred.into_iter().chain(fallback.into_iter()) {
+        let art_url = raw_url.replace("100x100bb", "600x600bb");
+        if let Some(bytes) = download_image_bytes(&art_url) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+fn search_deezer(query: &str, expected_artist: &str) -> Option<Vec<u8>> {
+    let q = query.trim();
+    if q.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "https://api.deezer.com/search?q={}&limit=5",
+        url_encode_query(q)
+    );
+    let resp = match ureq::get(&url)
+        .set("User-Agent", "Bezel/0.2")
+        .timeout(Duration::from_secs(3))
+        .call()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[bezel][art] Deezer search failed ({}): {}", url, e);
+            return None;
+        }
+    };
+    let text = resp.into_string().ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let data = json.get("data")?.as_array()?;
+
+    let mut preferred: Vec<&str> = Vec::new();
+    let mut fallback: Vec<&str> = Vec::new();
+    for item in data {
+        let Some(art_url) = item
+            .pointer("/album/cover_xl")
+            .and_then(|v| v.as_str())
+            .or_else(|| item.pointer("/album/cover_big").and_then(|v| v.as_str()))
+        else {
+            continue;
+        };
+        let cand_artist = item
+            .pointer("/artist/name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if artist_matches(cand_artist, expected_artist) {
+            preferred.push(art_url);
+        } else {
+            fallback.push(art_url);
+        }
+    }
+
+    for u in preferred.into_iter().chain(fallback.into_iter()) {
+        if let Some(bytes) = download_image_bytes(u) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+fn fetch_itunes_artwork(title: &str, artist: &str, album: &str) -> Option<Vec<u8>> {
+    let clean_title = clean_search_term(title);
+    let clean_artist = clean_search_term(artist);
+    let primary_artist = extract_primary_artist(&clean_artist);
+    let clean_album = clean_search_term(album);
+
+    // (a) clean_artist + clean_title on iTunes
+    if !clean_artist.is_empty() && !clean_title.is_empty() {
+        if let Some(bytes) = search_itunes(
+            &format!("{} {}", clean_artist, clean_title),
+            "song",
+            5,
+            &clean_artist,
+        ) {
+            return Some(bytes);
+        }
+    }
+
+    // (b) primary_artist + clean_title on iTunes
+    if !primary_artist.is_empty() && primary_artist != clean_artist && !clean_title.is_empty() {
+        if let Some(bytes) = search_itunes(
+            &format!("{} {}", primary_artist, clean_title),
+            "song",
+            5,
+            &primary_artist,
+        ) {
+            return Some(bytes);
+        }
+    }
+
+    // (c) clean_artist + clean_album on iTunes
+    if !clean_artist.is_empty() && !clean_album.is_empty() {
+        if let Some(bytes) = search_itunes(
+            &format!("{} {}", clean_artist, clean_album),
+            "album",
+            5,
+            &clean_artist,
+        ) {
+            return Some(bytes);
+        }
+    }
+
+    // (d) primary_artist + clean_title on Deezer
+    let deezer_artist = if primary_artist.is_empty() {
+        &clean_artist
+    } else {
+        &primary_artist
+    };
+    if !deezer_artist.is_empty() && !clean_title.is_empty() {
+        if let Some(bytes) = search_deezer(
+            &format!("{} {}", deezer_artist, clean_title),
+            deezer_artist,
+        ) {
+            return Some(bytes);
+        }
+    }
+
+    // (e) Title-only iTunes fallback when title is sufficiently specific
+    if clean_title.len() >= 8 || clean_title.split_whitespace().count() >= 2 {
+        if let Some(bytes) = search_itunes(&clean_title, "song", 5, &primary_artist) {
+            return Some(bytes);
+        }
+    }
+
+    None
+}
+
+fn fnv1a_hex(s: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
+struct ArtworkCache {
+    map: HashMap<String, (String, (String, String))>,
+    order: VecDeque<String>,
+    attempted: HashMap<String, Instant>,
+    last_fetch: Instant,
+    pending: Option<String>,
+    disk_dir: Option<std::path::PathBuf>,
+}
+
+impl ArtworkCache {
+    fn new(disk_dir: Option<std::path::PathBuf>) -> Self {
+        if let Some(ref dir) = disk_dir {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            attempted: HashMap::new(),
+            last_fetch: Instant::now() - Duration::from_secs(10),
+            pending: None,
+            disk_dir,
+        }
+    }
+
+    fn record_attempt(&mut self, key: String) {
+        if self.attempted.len() >= 128 {
+            self.attempted
+                .retain(|_, t| t.elapsed() < Duration::from_secs(30));
+        }
+        self.attempted.insert(key, Instant::now());
+    }
+
+    fn get_or_load(&mut self, key: &str) -> Option<(String, (String, String))> {
+        if let Some(val) = self.map.get(key) {
+            return Some(val.clone());
+        }
+        let dir = self.disk_dir.as_ref()?;
+        let path = dir.join(format!("{}.img", fnv1a_hex(key)));
+        let bytes = std::fs::read(&path).ok()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        let colors = extract_album_colors(&bytes)
+            .unwrap_or_else(|| ("#f5e1b8".to_string(), "#d98254".to_string()));
+        let mime = detect_image_mime(&bytes);
+        let data_url = format!("data:{};base64,{}", mime, BASE64.encode(&bytes));
+        let val = (data_url, colors);
+        self.insert(key.to_string(), val.clone());
+        Some(val)
     }
 
     fn insert(&mut self, key: String, val: (String, (String, String))) {
@@ -265,6 +510,43 @@ impl ArtworkCache {
             self.order.push_back(key.clone());
         }
         self.map.insert(key, val);
+    }
+
+    fn save_disk(&self, key: &str, bytes: &[u8]) {
+        let Some(ref dir) = self.disk_dir else {
+            return;
+        };
+        let path = dir.join(format!("{}.img", fnv1a_hex(key)));
+        if path.exists() {
+            return;
+        }
+        if std::fs::write(&path, bytes).is_err() {
+            return;
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let p = e.path();
+                    if p.extension().and_then(|s| s.to_str()) != Some("img") {
+                        return None;
+                    }
+                    let mtime = e
+                        .metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    Some((mtime, p))
+                })
+                .collect();
+            if files.len() > 128 {
+                files.sort_by_key(|(t, _)| *t);
+                let remove_count = files.len() - 128;
+                for (_, p) in files.into_iter().take(remove_count) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
     }
 }
 
@@ -503,20 +785,21 @@ mod win_gsmtc {
                 .and_then(|thumb_ref| read_thumbnail_bytes(&thumb_ref));
 
             if let Some(bytes) = smtc_bytes {
-                if let Some((p, s)) = extract_album_colors(&bytes) {
-                    *last_colors = (p, s);
+                let colors = extract_album_colors(&bytes)
+                    .unwrap_or_else(|| ("#f5e1b8".to_string(), "#d98254".to_string()));
+                *last_colors = colors.clone();
+                let mime = detect_image_mime(&bytes);
+                let data_url = format!("data:{};base64,{}", mime, BASE64.encode(&bytes));
+                *last_cover_url = Some(data_url.clone());
+                if let Ok(mut c) = art_cache.lock() {
+                    c.insert(track_key.clone(), (data_url, colors));
+                    c.save_disk(&track_key, &bytes);
                 }
-                let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
-                    "image/png"
-                } else {
-                    "image/jpeg"
-                };
-                *last_cover_url = Some(format!("data:{};base64,{}", mime, BASE64.encode(&bytes)));
-            } else if track_changed {
+            } else {
                 let cached = art_cache
                     .lock()
                     .ok()
-                    .and_then(|c| c.get(&track_key).cloned());
+                    .and_then(|mut c| c.get_or_load(&track_key));
                 if let Some((url, cols)) = cached {
                     *last_cover_url = Some(url);
                     *last_colors = cols;
@@ -524,11 +807,18 @@ mod win_gsmtc {
                     let should_spawn = art_cache
                         .lock()
                         .map(|mut c| {
-                            let ok = c.pending.as_deref() != Some(&track_key)
-                                && c.last_fetch.elapsed() >= Duration::from_millis(500);
+                            let not_pending = c.pending.as_deref() != Some(&track_key);
+                            let rate_ok = c.last_fetch.elapsed() >= Duration::from_millis(150);
+                            let cooldown_ok = c
+                                .attempted
+                                .get(&track_key)
+                                .map(|t| t.elapsed() >= Duration::from_secs(30))
+                                .unwrap_or(true);
+                            let ok = not_pending && rate_ok && cooldown_ok;
                             if ok {
                                 c.pending = Some(track_key.clone());
                                 c.last_fetch = Instant::now();
+                                c.record_attempt(track_key.clone());
                             }
                             ok
                         })
@@ -538,22 +828,22 @@ mod win_gsmtc {
                         let app_clone = app.clone();
                         let t_title = title.clone();
                         let t_artist = artist.clone();
+                        let t_album = album.clone();
                         let t_key = track_key;
                         let cache_clone = art_cache.clone();
                         std::thread::spawn(move || {
-                            if let Some(bytes) = fetch_itunes_artwork(&t_title, &t_artist) {
+                            if let Some(bytes) =
+                                fetch_itunes_artwork(&t_title, &t_artist, &t_album)
+                            {
                                 let colors = extract_album_colors(&bytes)
                                     .unwrap_or_else(|| ("#f5e1b8".to_string(), "#d98254".to_string()));
-                                let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
-                                    "image/png"
-                                } else {
-                                    "image/jpeg"
-                                };
+                                let mime = detect_image_mime(&bytes);
                                 let data_url =
                                     format!("data:{};base64,{}", mime, BASE64.encode(&bytes));
 
                                 if let Ok(mut c) = cache_clone.lock() {
                                     c.insert(t_key.clone(), (data_url.clone(), colors.clone()));
+                                    c.save_disk(&t_key, &bytes);
                                 }
 
                                 let state = app_clone.state::<crate::AppState>();
@@ -691,7 +981,8 @@ pub fn start_media_watcher(app: AppHandle) {
         let mut last_raw_pos_ms: u64 = 0;
         let mut est_pos_ms: u64 = 0;
         let mut last_pos_wall = Instant::now();
-        let art_cache = Arc::new(Mutex::new(ArtworkCache::new()));
+        let art_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("art_cache"));
+        let art_cache = Arc::new(Mutex::new(ArtworkCache::new(art_cache_dir)));
 
         loop {
             if manager.is_none() {
@@ -755,19 +1046,25 @@ pub fn start_media_watcher(app: AppHandle) {
                             let cur_key =
                                 format!("{}|{}|{}", guard.title, guard.artist, guard.album);
                             if cur_key == last_track_key && info.cover_data_url.is_none() {
-                                info.cover_data_url = guard.cover_data_url.clone();
-                                info.primary_color = guard.primary_color.clone();
-                                info.secondary_color = guard.secondary_color.clone();
+                                if let Some(ref url) = guard.cover_data_url {
+                                    info.cover_data_url = Some(url.clone());
+                                    info.primary_color = guard.primary_color.clone();
+                                    info.secondary_color = guard.secondary_color.clone();
+                                    last_cover_url = Some(url.clone());
+                                    last_colors =
+                                        (guard.primary_color.clone(), guard.secondary_color.clone());
+                                }
                             }
                         }
                     }
 
                     let media_sig = format!(
-                        "{}|{}|{}|{}|{}|{}",
+                        "{}|{}|{}|{}|{}|{}|{}",
                         info.has_session,
                         info.title,
                         info.artist,
                         info.album,
+                        info.cover_data_url.is_some(),
                         info.primary_color,
                         info.secondary_color
                     );
@@ -866,5 +1163,61 @@ pub fn seek_media(position_ms: u64) -> Result<(), String> {
     {
         let _ = position_ms;
         Err("Seek is only supported on Windows".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fetch_christmas_kids_roar() {
+        let res = fetch_itunes_artwork("Christmas Kids", "ROAR", "I Can't Handle Change");
+        assert!(res.is_some(), "Expected artwork bytes for Christmas Kids by ROAR");
+        let bytes = res.unwrap();
+        assert!(!bytes.is_empty());
+        let mime = detect_image_mime(&bytes);
+        assert!(
+            mime.starts_with("image/"),
+            "Expected image/* MIME, got {}",
+            mime
+        );
+    }
+
+    #[test]
+    fn test_fetch_flower_in_a_hurricane_justice() {
+        let res = fetch_itunes_artwork(
+            "Flower In A Hurricane (feat. King Gizzard & The Lizard Wizard, SZA, Tame Impala & King Gizzard)",
+            "Justice",
+            "",
+        );
+        assert!(
+            res.is_some(),
+            "Expected artwork bytes for Flower In A Hurricane by Justice"
+        );
+        let bytes = res.unwrap();
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn test_fetch_my_kind_of_woman_mac_demarco() {
+        let res = fetch_itunes_artwork("My Kind of Woman", "Mac DeMarco", "");
+        assert!(
+            res.is_some(),
+            "Expected artwork bytes for My Kind of Woman by Mac DeMarco"
+        );
+        let bytes = res.unwrap();
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn test_fetch_whered_all_the_time_go_dr_dog() {
+        let res = fetch_itunes_artwork("Where'd All the Time Go?", "Dr. Dog", "");
+        assert!(
+            res.is_some(),
+            "Expected artwork bytes for Where'd All the Time Go? by Dr. Dog"
+        );
+        let bytes = res.unwrap();
+        assert!(!bytes.is_empty());
     }
 }

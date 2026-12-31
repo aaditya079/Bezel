@@ -109,6 +109,20 @@ export function SettingsView() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!media.hasSession || media.coverDataUrl) return;
+    const id = window.setTimeout(() => {
+      invoke<MediaInfo>("get_media_info")
+        .then((fresh) => {
+          if (fresh.hasSession && fresh.coverDataUrl) {
+            setMedia(fresh);
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(id);
+  }, [media.hasSession, media.coverDataUrl, media.title, media.artist]);
+
   const commit = (next: AppSettings, debounce = false) => {
     setSettings(next);
     if (isValidHex(next.primaryColor)) lastValidPrimaryRef.current = next.primaryColor;

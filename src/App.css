@@ -723,25 +723,12 @@ html[data-view="settings"] body {
 }
 
 .player-shell.is-lyrics {
-  background: var(--bg-canvas);
-  border-color: color-mix(in srgb, var(--p-accent-1, #f5e1b8) 32%, var(--border-default));
+  background: #000000;
+  border-color: var(--border-subtle);
 }
 
 .player-shell.is-lyrics::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: radial-gradient(
-    circle at 50% 50%,
-    color-mix(in srgb, var(--p-accent-1, #f5e1b8) 20%, transparent),
-    transparent 74%
-  );
-  box-shadow: inset 0 0 42px color-mix(in srgb, var(--p-accent-1, #f5e1b8) 32%, transparent);
-  opacity: calc(0.28 + var(--beat, 0) * 0.72);
-  transform: scale(calc(1 + var(--beat, 0) * 0.015));
-  pointer-events: none;
-  will-change: opacity, transform;
+  display: none;
 }
 
 .player-drag-bar {
@@ -916,26 +903,16 @@ html[data-view="settings"] body {
 }
 
 .constellation-lines line.lit {
-  stroke: color-mix(in srgb, var(--p-accent-1, #f5e1b8) 78%, #ffffff);
-  stroke-width: 1.8px;
+  stroke: rgba(245, 230, 200, 0.55);
+  stroke-width: 1px;
 }
 
 .comet-head {
   position: absolute;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
   transform: translate(-50%, -50%);
   display: grid;
   place-items: center;
-  color: #ffffff;
-  background: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--p-accent-1, #f5e1b8) 70%, #ffffff) 0%,
-    color-mix(in srgb, var(--p-accent-1, #f5e1b8) 35%, transparent) 48%,
-    transparent 74%
-  );
-  box-shadow: 0 0 18px color-mix(in srgb, var(--p-accent-1, #f5e1b8) 75%, #ffffff);
+  color: color-mix(in srgb, var(--p-accent-1, #f5e6c8) 28%, #f5e6c8);
   pointer-events: none;
   z-index: 3;
 }
@@ -970,8 +947,8 @@ html[data-view="settings"] body {
 
 .star-dot {
   font-size: 10px;
-  opacity: 0.45;
-  color: var(--p-accent-1, #f5e1b8);
+  opacity: 0.72;
+  color: color-mix(in srgb, var(--p-accent-1, #f5e6c8) 28%, #f5e6c8);
   transition: transform 0.22s ease, opacity 0.22s ease;
 }
 
@@ -981,17 +958,14 @@ html[data-view="settings"] body {
 }
 
 .star-word.lit {
-  color: #ffffff;
-  transform: translate(-50%, -50%) scale(calc(1.08 + var(--beat, 0) * 0.08));
-  text-shadow:
-    0 0 18px color-mix(in srgb, var(--p-accent-1, #f5e1b8) 80%, transparent),
-    0 0 36px color-mix(in srgb, var(--p-accent-2, #d98254) 45%, transparent);
+  color: color-mix(in srgb, var(--p-accent-1, #f5e6c8) 28%, #f5e6c8);
+  transform: translate(-50%, -50%) scale(calc(1.06 + var(--beat, 0) * 0.06));
+  text-shadow: 0 0 14px rgba(245, 230, 200, 0.28);
 }
 
 .star-word.lit .star-dot {
   opacity: 1;
-  transform: scale(calc(1.35 + var(--beat, 0) * 0.45));
-  text-shadow: 0 0 14px color-mix(in srgb, var(--p-accent-1, #f5e1b8) 95%, #ffffff);
+  transform: scale(calc(1.22 + var(--beat, 0) * 0.25));
 }
 
 .nebula-glow {
@@ -1111,7 +1085,7 @@ html[data-view="settings"] body {
 }
 
 .star-word.lingering {
-  opacity: 0.36;
+  opacity: 0.24;
   filter: none;
   transform: translate(-50%, -50%) scale(0.95);
   pointer-events: none;
@@ -1120,7 +1094,7 @@ html[data-view="settings"] body {
 }
 
 .constellation-lines line.lingering {
-  stroke: rgba(255, 255, 255, 0.22);
+  stroke: rgba(255, 255, 255, 0.12);
   stroke-width: 1px;
 }
 

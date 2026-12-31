@@ -38,6 +38,11 @@ export function StyledCoverCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [renderSize, setRenderSize] = useState(720);
   const [tilt, setTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [coverDataUrl]);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -173,6 +178,9 @@ export function StyledCoverCanvas({
         ctx.fillText(artist.slice(0, 28), size * 0.06, size - size * 0.055);
       }
     };
+    img.onerror = () => {
+      if (!cancelled) setImgError(true);
+    };
     img.src = coverDataUrl;
 
     return () => {
@@ -194,7 +202,7 @@ export function StyledCoverCanvas({
     transition: "transform 0.18s ease-out",
   };
 
-  if (!coverDataUrl) {
+  if (!coverDataUrl || imgError) {
     return <div className="cover-placeholder art-fallback" />;
   }
 
@@ -205,6 +213,7 @@ export function StyledCoverCanvas({
         src={coverDataUrl}
         alt={title}
         style={tiltStyle}
+        onError={() => setImgError(true)}
         onMouseMove={handleMove}
         onMouseLeave={resetTilt}
       />
