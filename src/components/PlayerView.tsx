@@ -121,10 +121,10 @@ interface StarNode {
 }
 
 const SKY_ZONES = [
-  { xMin: 14, xMax: 68, yMin: 20, yMax: 58 }, // left-upper (54% x 38%)
-  { xMin: 28, xMax: 86, yMin: 22, yMax: 60 }, // right-upper (58% x 38%)
-  { xMin: 18, xMax: 78, yMin: 38, yMax: 76 }, // center-lower (60% x 38%)
-  { xMin: 24, xMax: 84, yMin: 26, yMax: 68 }, // right-mid (60% x 42%)
+  { xMin: 8, xMax: 88, yMin: 14, yMax: 72 },
+  { xMin: 12, xMax: 92, yMin: 18, yMax: 80 },
+  { xMin: 9, xMax: 91, yMin: 15, yMax: 82 },
+  { xMin: 10, xMax: 90, yMin: 16, yMax: 78 },
 ];
 
 function buildConstellationNodes(
@@ -165,8 +165,8 @@ function buildConstellationNodes(
     if (twoRows) size *= 0.88;
 
     const wEst = Math.max(6, word.length * 1.45 * size + 4);
-    const minX = Math.max(14, wEst * 0.55 + 3);
-    const maxX = Math.min(86, 89 - wEst * 0.55);
+    const minX = Math.max(8, wEst * 0.55 + 2);
+    const maxX = Math.min(92, 95 - wEst * 0.55);
 
     let cx = zone.xMin + zoneW * 0.5;
     let cy = zoneMidY;
@@ -206,14 +206,14 @@ function buildConstellationNodes(
     }
 
     cx = Math.max(minX, Math.min(maxX, cx));
-    cy = Math.max(20, Math.min(76, cy));
+    cy = Math.max(14, Math.min(82, cy));
 
     const prevPlaced = placed.length > 0 ? placed[placed.length - 1] : null;
     if (prevPlaced && Math.abs(cy - prevPlaced.y) < 8) {
       const pushUp = prevPlaced.y > zoneMidY;
       cy = pushUp
-        ? Math.max(20, prevPlaced.y - (9 + rng() * 4))
-        : Math.min(76, prevPlaced.y + (9 + rng() * 4));
+        ? Math.max(14, prevPlaced.y - (9 + rng() * 4))
+        : Math.min(82, prevPlaced.y + (9 + rng() * 4));
     }
 
     placed.push({ word, x: cx, y: cy, size, wEst });
@@ -237,6 +237,22 @@ export function PlayerView() {
   const [fontFamily, setFontFamily] = useState<FontChoice>("sans");
   const [textScale, setTextScale] = useState(1.0);
   const [highContrast, setHighContrast] = useState(false);
+  const [lyricsBgArt, setLyricsBgArt] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("bezel.lyricsBgArt");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const [constellation3d, setConstellation3d] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("bezel.constellation3d");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -250,6 +266,23 @@ export function PlayerView() {
   const posRef = useRef(0);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const handleStageMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!constellation3d || !stageRef.current) return;
+    const rect = stageRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width - 0.5) * 2));
+    const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
+    stageRef.current.style.setProperty("--px", nx.toFixed(3));
+    stageRef.current.style.setProperty("--py", ny.toFixed(3));
+  };
+
+  const handleStageMouseLeave = () => {
+    if (!stageRef.current) return;
+    stageRef.current.style.setProperty("--px", "0");
+    stageRef.current.style.setProperty("--py", "0");
+  };
 
   useEffect(() => {
     invoke<MediaInfo>("get_media_info").then(setMedia).catch((e) => setIpcError(String(e)));
@@ -618,6 +651,22 @@ export function PlayerView() {
     return n - 1;
   }, [activeLine, starNodes, lyricClockMs, lineProgress]);
 
+  const constellationFocus = useMemo(() => {
+    if (!constellation3d || lyricMode !== "constellation" || starNodes.length === 0) {
+      return { cx: 0, cy: 0 };
+    }
+    const i0 = Math.min(starNodes.length - 1, Math.max(0, Math.floor(wordFloatIdx)));
+    const i1 = Math.min(starNodes.length - 1, i0 + 1);
+    const t = Math.max(0, Math.min(1, wordFloatIdx - i0));
+    const n0 = starNodes[i0];
+    const n1 = starNodes[i1];
+    const fx = n0.x + (n1.x - n0.x) * t;
+    const fy = n0.y + (n1.y - n0.y) * t;
+    const cx = Math.max(-1, Math.min(1, (fx - 50) / 36));
+    const cy = Math.max(-1, Math.min(1, (fy - 50) / 30));
+    return { cx, cy };
+  }, [constellation3d, lyricMode, starNodes, wordFloatIdx]);
+
   const hasDuration = media.durationMs > 0;
   const progressPct = hasDuration ? Math.min(100, (currentPosMs / media.durationMs) * 100) : 0;
 
@@ -837,6 +886,46 @@ export function PlayerView() {
               <span className="switch-track" />
             </span>
           </label>
+          <label className="qm-toggle">
+            <span>Lyrics Background Art</span>
+            <span className="switch switch-sm">
+              <input
+                type="checkbox"
+                aria-label="Lyrics background art"
+                checked={lyricsBgArt}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setLyricsBgArt(next);
+                  try {
+                    localStorage.setItem("bezel.lyricsBgArt", String(next));
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+              />
+              <span className="switch-track" />
+            </span>
+          </label>
+          <label className="qm-toggle">
+            <span>3D Depth</span>
+            <span className="switch switch-sm">
+              <input
+                type="checkbox"
+                aria-label="3D depth"
+                checked={constellation3d}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setConstellation3d(next);
+                  try {
+                    localStorage.setItem("bezel.constellation3d", String(next));
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+              />
+              <span className="switch-track" />
+            </span>
+          </label>
 
           <div className="qm-pills">
             <button type="button" onClick={() => lrcInputRef.current?.click()}>
@@ -970,11 +1059,33 @@ export function PlayerView() {
           </div>
         </div>
       ) : (
-        <div className="constellation-stage" style={{ fontFamily: "var(--lyric-font)" }}>
-          {lyricMode !== "constellation" && (
+        <div
+          ref={stageRef}
+          className={`constellation-stage ${lyricsBgArt && media.coverDataUrl ? "has-bg-art" : ""} ${constellation3d && lyricMode === "constellation" ? "is-3d" : ""} ${constellation3d && media.isPlaying ? "is-floating" : ""}`}
+          style={
+            {
+              fontFamily: "var(--lyric-font)",
+              "--cx": constellationFocus.cx.toFixed(3),
+              "--cy": constellationFocus.cy.toFixed(3),
+            } as React.CSSProperties
+          }
+          onMouseMove={handleStageMouseMove}
+          onMouseLeave={handleStageMouseLeave}
+        >
+          {lyricsBgArt && media.coverDataUrl && (
             <>
-              <div className="nebula-glow" aria-hidden="true" />
-              <div className="bg-starfield" aria-hidden="true">
+              <div
+                className="lyrics-art-bg"
+                aria-hidden="true"
+                style={{ backgroundImage: `url(${media.coverDataUrl})` }}
+              />
+              <div className="lyrics-art-scrim" aria-hidden="true" />
+            </>
+          )}
+          {(lyricMode !== "constellation" || constellation3d) && (
+            <>
+              {lyricMode !== "constellation" && <div className="nebula-glow" aria-hidden="true" />}
+              <div className={`bg-starfield ${lyricMode === "constellation" ? "is-subtle" : ""}`} aria-hidden="true">
                 {BG_STARS.map((st, idx) => (
                   <span
                     key={idx}
@@ -990,7 +1101,7 @@ export function PlayerView() {
                   />
                 ))}
               </div>
-              <div className="dust-motes" aria-hidden="true">
+              <div className={`dust-motes ${lyricMode === "constellation" ? "is-subtle" : ""}`} aria-hidden="true">
                 {DUST_MOTES.map((mote, idx) => (
                   <span
                     key={idx}
@@ -1053,118 +1164,124 @@ export function PlayerView() {
             <div className="constellation-empty">♪</div>
           ) : lyricMode === "constellation" ? (
             <>
-              <svg className="constellation-lines" viewBox="0 0 1000 1000" preserveAspectRatio="none">
-                <defs>
-                  <filter id="line-glow" x="-20%" y="-20%" width="140%" height="140%">
-                    <feGaussianBlur stdDeviation="4" result="blur" />
-                    <feMerge>
-                      <feMergeNode in="blur" />
-                      <feMergeNode in="SourceGraphic" />
-                    </feMerge>
-                  </filter>
-                </defs>
+              <div className="constellation-plane-lingering">
+                <svg className="constellation-lines is-lingering" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+                  {lingeringLayers.map((layer) =>
+                    layer.nodes.map((node, i) => {
+                      if (i === 0) return null;
+                      const prev = layer.nodes[i - 1];
+                      return (
+                        <line
+                          key={`prev-${layer.lineIdx}-line-${i}`}
+                          x1={prev.x * 10}
+                          y1={(prev.y - 2.2) * 10}
+                          x2={node.x * 10}
+                          y2={(node.y - 2.2) * 10}
+                          vectorEffect="non-scaling-stroke"
+                          className="lingering"
+                        />
+                      );
+                    })
+                  )}
+                </svg>
 
                 {lingeringLayers.map((layer) =>
                   layer.nodes.map((node, i) => {
-                    if (i === 0) return null;
-                    const prev = layer.nodes[i - 1];
+                    const starSize = Math.round(Math.max(10, Math.min(22, 10 + (node.size - 0.72) * 8.5)));
                     return (
-                      <line
-                        key={`prev-${layer.lineIdx}-line-${i}`}
-                        x1={prev.x * 10}
-                        y1={(prev.y - 2.2) * 10}
-                        x2={node.x * 10}
-                        y2={(node.y - 2.2) * 10}
-                        vectorEffect="non-scaling-stroke"
-                        className="lingering"
-                      />
+                      <div
+                        key={`prev-${layer.lineIdx}-${i}`}
+                        className="star-word lingering"
+                        style={{
+                          left: `${node.x}%`,
+                          top: `${node.y}%`,
+                          fontSize: `${(isFullscreen ? 22 : 19) * node.size * textScale}px`,
+                        }}
+                      >
+                        <span className="star-dot"><FourPointStar size={starSize} /></span>
+                        <span className="star-text">{node.word}</span>
+                      </div>
                     );
                   })
                 )}
+              </div>
 
-                {starNodes.map((node, i) => {
-                  if (i === 0) return null;
-                  const prev = starNodes[i - 1];
-                  const segProg = Math.max(0, Math.min(1, wordFloatIdx - (i - 1)));
-                  if (segProg <= 0) return null;
-                  const x1 = prev.x * 10;
-                  const y1 = (prev.y - 2.2) * 10;
-                  const x2 = node.x * 10;
-                  const y2 = (node.y - 2.2) * 10;
-                  const curX = x1 + (x2 - x1) * segProg;
-                  const curY = y1 + (y2 - y1) * segProg;
+              <div className="constellation-plane-active">
+                <svg className="constellation-lines" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+                  <defs>
+                    <filter id="line-glow" x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur stdDeviation="4" result="blur" />
+                      <feMerge>
+                        <feMergeNode in="blur" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+
+                  {starNodes.map((node, i) => {
+                    if (i === 0) return null;
+                    const prev = starNodes[i - 1];
+                    const segProg = Math.max(0, Math.min(1, wordFloatIdx - (i - 1)));
+                    if (segProg <= 0) return null;
+                    const x1 = prev.x * 10;
+                    const y1 = (prev.y - 2.2) * 10;
+                    const x2 = node.x * 10;
+                    const y2 = (node.y - 2.2) * 10;
+                    const curX = x1 + (x2 - x1) * segProg;
+                    const curY = y1 + (y2 - y1) * segProg;
+                    return (
+                      <line
+                        key={`${activeIdx}-line-${i}`}
+                        x1={x1}
+                        y1={y1}
+                        x2={curX}
+                        y2={curY}
+                        vectorEffect="non-scaling-stroke"
+                        filter="url(#line-glow)"
+                        className="lit"
+                      />
+                    );
+                  })}
+                </svg>
+
+                {starNodes.length > 0 && (() => {
+                  const idxFloor = Math.min(starNodes.length - 1, Math.max(0, Math.floor(wordFloatIdx)));
+                  const idxNext = Math.min(starNodes.length - 1, idxFloor + 1);
+                  const frac = Math.max(0, Math.min(1, wordFloatIdx - idxFloor));
+                  const a = starNodes[idxFloor];
+                  const b = starNodes[idxNext];
+                  const cometX = a.x + (b.x - a.x) * frac;
+                  const cometY = a.y - 2.2 + (b.y - a.y) * frac;
                   return (
-                    <line
-                      key={`${activeIdx}-line-${i}`}
-                      x1={x1}
-                      y1={y1}
-                      x2={curX}
-                      y2={curY}
-                      vectorEffect="non-scaling-stroke"
-                      filter="url(#line-glow)"
-                      className="lit"
-                    />
+                    <div
+                      className="comet-head"
+                      style={{ left: `${cometX}%`, top: `${cometY}%` }}
+                      aria-hidden="true"
+                    >
+                      <FourPointStar size={14} />
+                    </div>
                   );
-                })}
-              </svg>
+                })()}
 
-              {starNodes.length > 0 && (() => {
-                const idxFloor = Math.min(starNodes.length - 1, Math.max(0, Math.floor(wordFloatIdx)));
-                const idxNext = Math.min(starNodes.length - 1, idxFloor + 1);
-                const frac = Math.max(0, Math.min(1, wordFloatIdx - idxFloor));
-                const a = starNodes[idxFloor];
-                const b = starNodes[idxNext];
-                const cometX = a.x + (b.x - a.x) * frac;
-                const cometY = a.y - 2.2 + (b.y - a.y) * frac;
-                return (
-                  <div
-                    className="comet-head"
-                    style={{ left: `${cometX}%`, top: `${cometY}%` }}
-                    aria-hidden="true"
-                  >
-                    <FourPointStar size={14} />
-                  </div>
-                );
-              })()}
-
-              {lingeringLayers.map((layer) =>
-                layer.nodes.map((node, i) => {
+                {starNodes.slice(0, Math.min(starNodes.length, Math.floor(wordFloatIdx) + 1)).map((node, i) => {
+                  const isLit = i <= wordFloatIdx + 0.12;
                   const starSize = Math.round(Math.max(10, Math.min(22, 10 + (node.size - 0.72) * 8.5)));
                   return (
                     <div
-                      key={`prev-${layer.lineIdx}-${i}`}
-                      className="star-word lingering"
+                      key={`${activeIdx}-${i}`}
+                      className={`star-word ${isLit ? "lit" : ""} ${node.size >= 1.45 ? "is-hero" : ""}`}
                       style={{
                         left: `${node.x}%`,
                         top: `${node.y}%`,
-                        fontSize: `${(isFullscreen ? 19 : 18) * node.size * textScale}px`,
+                        fontSize: `${(isFullscreen ? 22 : 19) * node.size * textScale}px`,
                       }}
                     >
                       <span className="star-dot"><FourPointStar size={starSize} /></span>
                       <span className="star-text">{node.word}</span>
                     </div>
                   );
-                })
-              )}
-
-              {starNodes.slice(0, Math.min(starNodes.length, Math.floor(wordFloatIdx) + 1)).map((node, i) => {
-                const isLit = i <= wordFloatIdx + 0.12;
-                const starSize = Math.round(Math.max(10, Math.min(22, 10 + (node.size - 0.72) * 8.5)));
-                return (
-                  <div
-                    key={`${activeIdx}-${i}`}
-                    className={`star-word ${isLit ? "lit" : ""} ${node.size >= 1.45 ? "is-hero" : ""}`}
-                    style={{
-                      left: `${node.x}%`,
-                      top: `${node.y}%`,
-                      fontSize: `${(isFullscreen ? 19 : 18) * node.size * textScale}px`,
-                    }}
-                  >
-                    <span className="star-dot"><FourPointStar size={starSize} /></span>
-                    <span className="star-text">{node.word}</span>
-                  </div>
-                );
-              })}
+                })}
+              </div>
             </>
           ) : lyricMode === "typewriter" ? (
             <div className="classic-lyrics-view">
