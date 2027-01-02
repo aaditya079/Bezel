@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Tauri bundle
+        run: npm run tauri build
+
+      - name: Stage release assets
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = (Get-Content -Raw "package.json" | ConvertFrom-Json).version
+          } else {
+            $ver = "${{ github.ref_name }}" -replace '^v', ''
+          }
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            throw "Failed to resolve release version"
+          }
+
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+
+          $portable = Get-Item "src-tauri/target/release/bezel.exe" -ErrorAction SilentlyContinue
+          $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $msi = Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+
+          if (-not $portable) { throw "Missing portable binary: src-tauri/target/release/bezel.exe" }
+          if (-not $nsis) { throw "Missing NSIS installer under src-tauri/target/release/bundle/nsis/" }
+          if (-not $msi) { throw "Missing MSI installer under src-tauri/target/release/bundle/msi/" }
+
+          Copy-Item $portable.FullName "release-assets/Bezel-$ver-portable-x64.exe" -Force
+          Copy-Item $nsis.FullName "release-assets/Bezel_${ver}_x64-setup.exe" -Force
+          Copy-Item $msi.FullName "release-assets/Bezel_${ver}_x64_en-US.msi" -Force
+
+          Get-ChildItem "release-assets"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
